@@ -11,5 +11,3 @@ services:
         value: scripted
       - key: WARDEN_DEMO
         value: "1"
-      - key: WARDEN_ALLOWED_HOSTS
-        value: warden-demo.onrender.com

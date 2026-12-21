@@ -21,6 +21,7 @@ from .settings import Settings, load
 from .store import Store
 
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+DEMO_SESSION = "demo-"
 
 
 class CheckRequest(BaseModel):
@@ -70,6 +71,8 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
             if not hmac.compare_digest(given.encode(), settings.admin_token.encode()):
                 raise HTTPException(401, "this needs the admin token", headers={"WWW-Authenticate": "Bearer"})
             return
+        if settings.demo:
+            return          # a public demo holds nothing private (and visitors' own text is never shown)
         host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]").lower()
         if host not in LOOPBACK and host not in settings.allowed_hosts:
             raise HTTPException(403, "without WARDEN_ADMIN_TOKEN this is only served to localhost")
@@ -84,6 +87,23 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
         admin(request)
 
     guarded = [Depends(admin)]
+    # In demo mode, the public dashboard shows only runs started by its own buttons: anyone can post
+    # to /check or the proxy, and their text must not appear on every visitor's screen.
+    shown = DEMO_SESSION if settings.demo else None
+
+    def outside(session_id: str | None) -> str | None:
+        """A session id from a caller. In demo mode it may not pass as one of the buttons' runs."""
+        if settings.demo and session_id and session_id.startswith(DEMO_SESSION):
+            return "visitor-" + session_id
+        return session_id
+
+    if settings.demo:
+        @app.middleware("http")
+        async def keep_small(request: Request, call_next):
+            response = await call_next(request)
+            if request.method == "POST":
+                store.prune(300)
+            return response
 
     @app.get("/health")
     def health() -> dict:
@@ -101,6 +121,7 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
 
     @app.post("/sessions/{session_id}/context", status_code=201)
     def add_context(session_id: str, piece: ContextPiece) -> dict:
+        session_id = outside(session_id) or session_id
         """Record something that entered the agent's context, with where it came from."""
         if not piece.source.strip():
             raise HTTPException(422, "source must not be blank")
@@ -119,6 +140,7 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
 
     @app.post("/check")
     def check(req: CheckRequest) -> Verdict:
+        req.session_id = outside(req.session_id)
         ctx = sessions.get(req.session_id) if req.session_id else None
         verdict = app.state.policy.check(req.tool, req.args, ctx, req.visible, req.reasoning)
         store.record(req.session_id, {**verdict.model_dump(), "visible": (req.visible or "")[:2000],
@@ -128,17 +150,18 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
     @app.get("/decisions", dependencies=guarded)
     def decisions(limit: int = 50) -> list[dict]:
         """The most recent decisions, newest first."""
-        return store.decisions(limit)
+        return store.decisions(limit, session_prefix=shown)
 
     # --- approvals --------------------------------------------------------------------------
 
     @app.get("/stats", dependencies=guarded)
     def stats() -> dict:
-        return {**store.stats(), "protected": bool(settings.admin_token), "demo": settings.demo}
+        return {**store.stats(session_prefix=shown), "protected": bool(settings.admin_token),
+                "demo": settings.demo}
 
     @app.get("/approvals", dependencies=guarded)
     def approvals(status: str | None = None) -> list[dict]:
-        return store.approvals(status)
+        return store.approvals(status, session_prefix=shown)
 
     def _decide(approval_id: str, approve: bool) -> dict:
         try:
@@ -170,9 +193,7 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
         sc = next((s for s in SCENARIOS if s.id == scenario), None)
         if scenario and sc is None:
             raise HTTPException(404, "no such scenario")
-        result = run_demo(app.state.policy, store, sc, attacked=not clean)
-        store.prune(300)
-        return result
+        return run_demo(app.state.policy, store, sc, attacked=not clean)
 
     # --- report cards and the dashboard (M6) -------------------------------------------------
 
@@ -233,7 +254,7 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
         except ValueError:
             raise HTTPException(502, "the model provider's reply is not JSON") from None
 
-        session_id = request.headers.get("x-warden-session")
+        session_id = outside(request.headers.get("x-warden-session"))
         base = sessions.get(session_id, create=False) if session_id else None
         data = guard(app.state.policy, store, session_id, body["messages"], data, base)
         if wants_stream:
