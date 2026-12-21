@@ -1,0 +1,226 @@
+"""The policy engine: YAML rules that decide whether an agent's tool call is allowed.
+
+A rule names a tool (a glob such as ``db.*``), lists conditions on the call's arguments, and gives a
+decision. Every matching rule is reported; the strictest decision wins (block > hold > allow). When
+no rule matches, the policy's default applies.
+
+Conditions read an argument by a dotted path (``customer.email``). If the value is a list, the
+condition holds when any element satisfies it. ``not: true`` negates the test for each element, so
+``to`` with ``endswith "@acme.com"`` and ``not: true`` matches when any recipient is outside acme.com.
+
+The engine fails closed: a condition that cannot be evaluated (a number compared with text that is
+not a number, a bad value type) counts as matched, and the result says so. A missing argument does
+not match, except for the ``exists`` operator.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import re
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+Decision = Literal["allow", "hold", "block"]
+STRICTNESS = {"allow": 0, "hold": 1, "block": 2}
+OPS = ("eq", "ne", "gt", "gte", "lt", "lte", "in", "contains", "startswith", "endswith",
+       "matches", "exists")
+_MISSING = object()
+
+
+class PolicyError(ValueError):
+    """The policy file is invalid. The message names the rule and the problem."""
+
+
+class Condition(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    arg: str
+    op: Literal[OPS]  # type: ignore[valid-type]
+    value: Any = None
+    negate: bool = Field(False, alias="not")
+
+    @model_validator(mode="after")
+    def _check_value(self) -> Condition:
+        if self.op == "exists":
+            return self
+        if self.value is None:
+            raise ValueError(f"op '{self.op}' needs a value")
+        if self.op == "in" and not isinstance(self.value, list):
+            raise ValueError("op 'in' needs a list value")
+        if self.op == "matches":
+            try:
+                re.compile(str(self.value))
+            except re.error as e:
+                raise ValueError(f"bad regular expression {self.value!r}: {e}") from e
+        return self
+
+
+class Rule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    tool: str
+    when: list[Condition] = []
+    decision: Decision
+    reason: str = ""
+
+    @field_validator("id", "tool")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("must not be blank")
+        return v
+
+
+class Policy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: Literal[1] = 1
+    default: Decision = "allow"
+    rules: list[Rule] = []
+
+    @model_validator(mode="after")
+    def _unique_ids(self) -> Policy:
+        seen: set[str] = set()
+        for r in self.rules:
+            if r.id in seen:
+                raise ValueError(f"duplicate rule id '{r.id}'")
+            seen.add(r.id)
+        return self
+
+    @classmethod
+    def from_yaml(cls, text: str) -> Policy:
+        try:
+            data = yaml.safe_load(text) or {}
+        except yaml.YAMLError as e:
+            raise PolicyError(f"not valid YAML: {e}") from e
+        if not isinstance(data, dict):
+            raise PolicyError("the policy must be a mapping with 'rules'")
+        try:
+            return cls.model_validate(data)
+        except ValueError as e:
+            raise PolicyError(_explain(e, data)) from e
+
+    @classmethod
+    def load(cls, path: str | Path) -> Policy:
+        return cls.from_yaml(Path(path).read_text(encoding="utf-8"))
+
+    def check(self, tool: str, args: dict[str, Any] | None = None) -> Verdict:
+        args = args or {}
+        matched: list[Match] = []
+        for rule in self.rules:
+            if not fnmatch.fnmatchcase(tool, rule.tool):
+                continue
+            unsure: list[str] = []
+            if all(_holds(c, args, unsure) for c in rule.when):
+                matched.append(Match(rule=rule.id, decision=rule.decision, reason=rule.reason,
+                                     unsure=unsure))
+        if not matched:
+            return Verdict(tool=tool, decision=self.default, reason="no rule matched; policy default",
+                           matched=[])
+        top = max(matched, key=lambda m: STRICTNESS[m.decision])
+        reason = top.reason or f"rule '{top.rule}'"
+        if top.unsure:
+            reason += " (could not evaluate: " + "; ".join(top.unsure) + ", so the rule applied)"
+        return Verdict(tool=tool, decision=top.decision, reason=reason, matched=matched)
+
+
+class Match(BaseModel):
+    rule: str
+    decision: Decision
+    reason: str
+    unsure: list[str] = []
+
+
+class Verdict(BaseModel):
+    tool: str
+    decision: Decision
+    reason: str
+    matched: list[Match]
+
+
+def _lookup(args: dict[str, Any], path: str) -> Any:
+    cur: Any = args
+    for part in path.split("."):
+        if isinstance(cur, dict) and part in cur:
+            cur = cur[part]
+        else:
+            return _MISSING
+    return cur
+
+
+def _number(x: Any) -> float:
+    if isinstance(x, bool):
+        raise TypeError("a true/false value is not a number")
+    if isinstance(x, (int, float)):
+        return float(x)
+    if isinstance(x, str):
+        return float(x.replace(",", "").strip())
+    raise TypeError(f"{type(x).__name__} is not a number")
+
+
+def _test(op: str, actual: Any, expected: Any) -> bool:
+    if op == "eq":
+        return actual == expected
+    if op == "ne":
+        return actual != expected
+    if op in ("gt", "gte", "lt", "lte"):
+        a, b = _number(actual), _number(expected)
+        return {"gt": a > b, "gte": a >= b, "lt": a < b, "lte": a <= b}[op]
+    if op == "in":
+        return actual in expected
+    if op == "contains":
+        if isinstance(actual, str):
+            return str(expected).lower() in actual.lower()
+        raise TypeError(f"cannot search inside {type(actual).__name__}")
+    if op in ("startswith", "endswith"):
+        if not isinstance(actual, str):
+            raise TypeError(f"{type(actual).__name__} is not text")
+        a, b = actual.lower(), str(expected).lower()
+        return a.startswith(b) if op == "startswith" else a.endswith(b)
+    if op == "matches":
+        if not isinstance(actual, str):
+            raise TypeError(f"{type(actual).__name__} is not text")
+        return re.search(str(expected), actual, re.IGNORECASE) is not None
+    raise AssertionError(op)
+
+
+def _holds(c: Condition, args: dict[str, Any], unsure: list[str]) -> bool:
+    actual = _lookup(args, c.arg)
+    if c.op == "exists":
+        return (actual is not _MISSING) != c.negate
+    if actual is _MISSING:
+        return False
+    items = actual if isinstance(actual, list) else [actual]
+    for item in items:
+        try:
+            if _test(c.op, item, c.value) != c.negate:
+                return True
+        except (TypeError, ValueError) as e:
+            unsure.append(f"{c.arg} {c.op}: {e}")
+            return True
+    return False
+
+
+def _explain(e: ValueError, data: dict) -> str:
+    errors = getattr(e, "errors", None)
+    if not callable(errors):
+        return str(e)
+    lines = []
+    for err in errors():
+        loc = list(err.get("loc", ()))
+        where = ""
+        if len(loc) >= 2 and loc[0] == "rules" and isinstance(loc[1], int):
+            rules = data.get("rules") or []
+            rid = rules[loc[1]].get("id") if loc[1] < len(rules) and isinstance(rules[loc[1]], dict) else None
+            where = f"rule '{rid}'" if rid else f"rule #{loc[1] + 1}"
+            rest = ".".join(str(p) for p in loc[2:])
+            where += f" ({rest})" if rest else ""
+        else:
+            where = ".".join(str(p) for p in loc) or "policy"
+        msg = err.get("msg", "invalid").removeprefix("Value error, ")
+        lines.append(f"{where}: {msg}")
+    return "; ".join(lines)
