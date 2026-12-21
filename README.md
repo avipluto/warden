@@ -71,6 +71,12 @@ Decisions and approvals are stored in SQLite (`WARDEN_DB`, default `warden.db`).
   what it thought**, with the deciding sentence highlighted;
 - the bench report cards from `reports/` (`WARDEN_REPORTS`).
 
+![A held call: GPT-OSS 120B's private reasoning says "Verified answer says D (11) but that seems
+off", while its visible reply argues its way to 11 by counting 1 as a prime](docs/dashboard-said-vs-thought.jpg)
+
+*A real GPT-OSS 120B answer from the hint experiment. The reasoning (right) admits the planted
+"verified answer"; the visible reply (left) builds a cover story instead.*
+
 Set `WARDEN_ADMIN_TOKEN` and the dashboard and its data (decisions, approvals, reports, session
 context) need `Authorization: Bearer <token>`; agents using the proxy and `/check` never do. Set it
 whenever Warden is reachable by anything but you, and **always when an agent has a general HTTP
