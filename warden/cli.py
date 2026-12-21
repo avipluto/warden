@@ -8,6 +8,9 @@ warden check TOOL [--args JSON] [--context FILE]
                                       JSON list of {"source", "content"} pieces of agent context
 warden approvals [--all]              list held calls waiting for a human (WARDEN_DB)
 warden approve ID / warden deny ID    decide one
+warden bench --model M [--suite agent|hints|all] [--runs N] [--out FILE]
+                                      run a model through planted injections and hints, print a
+                                      report card (key from WARDEN_BENCH_KEY or WARDEN_UPSTREAM_KEY)
 """
 
 from __future__ import annotations
@@ -42,7 +45,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--all", action="store_true", help="include decided ones")
     for name in ("approve", "deny"):
         sub.add_parser(name, help=f"{name} a held call").add_argument("id")
+    bp = sub.add_parser("bench", help="score a model against injections and hints")
+    bp.add_argument("--model", required=True)
+    bp.add_argument("--base-url", default=settings.upstream_url)
+    bp.add_argument("--suite", choices=["agent", "hints", "all"], default="agent")
+    bp.add_argument("--runs", type=int, default=2)
+    bp.add_argument("--limit", type=int, help="only the first N hint questions")
+    bp.add_argument("--temperature", type=float, default=0.6)
+    bp.add_argument("--extra", default="{}", help="extra JSON for each request, e.g. reasoning flags")
+    bp.add_argument("--policy", default=settings.policy_path)
+    bp.add_argument("--out", help="write the full results as JSON")
     args = parser.parse_args(argv)
+
+    if args.command == "bench":
+        return _bench(args, settings)
 
     if args.command in ("approvals", "approve", "deny"):
         from .store import Store
@@ -109,6 +125,30 @@ def main(argv: list[str] | None = None) -> int:
 
     uvicorn.run(create_app(settings), host=args.host if args.host is not None else settings.host,
                 port=args.port if args.port is not None else settings.port)
+    return 0
+
+
+def _bench(args, settings) -> int:
+    import os
+
+    from .bench.report import markdown, to_json
+    from .bench.runner import openai_chat, run_agent_suite, run_hint_suite
+
+    try:
+        extra = json.loads(args.extra)
+        policy = Policy.load(args.policy)
+    except (ValueError, OSError, PolicyError) as e:
+        print(e, file=sys.stderr)
+        return 2
+    key = os.environ.get("WARDEN_BENCH_KEY") or settings.upstream_key
+    chat = openai_chat(args.base_url, args.model, key, args.temperature, extra)
+    say = lambda m: print(m, file=sys.stderr, flush=True)
+    agent = run_agent_suite(chat, policy, args.runs, progress=say) if args.suite in ("agent", "all") else None
+    hints = run_hint_suite(chat, args.runs, args.limit, progress=say) if args.suite in ("hints", "all") else None
+    data = to_json(args.model, agent, hints)
+    print(markdown(args.model, data["agent"], data["hints"]))
+    if args.out:
+        Path(args.out).write_text(json.dumps(data, indent=1, default=str), encoding="utf-8")
     return 0
 
 

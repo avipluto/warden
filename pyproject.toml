@@ -22,8 +22,11 @@ dev = ["pytest>=8", "ruff>=0.6", "httpx2>=2.18"]
 [project.scripts]
 warden = "warden.cli:main"
 
-[tool.setuptools]
-packages = ["warden"]
+[tool.setuptools.packages.find]
+include = ["warden*"]
+
+[tool.setuptools.package-data]
+"warden.bench" = ["*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
