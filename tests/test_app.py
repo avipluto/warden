@@ -8,12 +8,12 @@ from warden.settings import load
 
 
 def test_health():
-    client = TestClient(create_app(policy=Policy()))
+    client = TestClient(create_app(policy=Policy()), base_url="http://localhost")
     assert client.get("/health").json() == {"status": "ok"}
 
 
 def test_version_endpoint():
-    client = TestClient(create_app(policy=Policy()))
+    client = TestClient(create_app(policy=Policy()), base_url="http://localhost")
     assert client.get("/version").json() == {"name": "warden", "version": __version__}
 
 

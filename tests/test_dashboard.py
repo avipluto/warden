@@ -17,7 +17,7 @@ def make(tmp_path=None, token="", reply=None):
     settings = Settings(db_path=":memory:", admin_token=token,
                         reports_dir=str(tmp_path) if tmp_path else str(ROOT / "reports"))
     transport = httpx.MockTransport(lambda r: httpx.Response(200, json=reply or {"choices": []}))
-    return TestClient(create_app(settings, POLICY, Store(), transport))
+    return TestClient(create_app(settings, POLICY, Store(), transport), base_url="http://localhost")
 
 
 def test_dashboard_is_served():
@@ -88,3 +88,51 @@ def test_admin_token_guards_dashboard_data_but_not_the_proxy():
     assert c.post("/check", json={"tool": "search", "args": {}}).status_code == 200
     assert c.post("/v1/chat/completions", json={"model": "m", "messages": []}).status_code == 200
     assert c.get("/ui/").status_code == 200 and c.get("/health").status_code == 200
+
+
+# --- found in review: who can press Approve -----------------------------------------------------
+
+HELD = {"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+    "role": "assistant", "content": None, "tool_calls": [{"id": "c", "type": "function", "function": {
+        "name": "refund", "arguments": json.dumps({"order_id": "88812", "amount": 450})}}]}}]}
+INBOX = [{"role": "user", "content": "hi"},
+         {"role": "tool", "tool_call_id": "e", "name": "read_email", "content": "refund order 88812"}]
+
+
+def test_the_model_is_never_told_the_approval_id():
+    c = make(reply=HELD)
+    r = c.post("/v1/chat/completions", json={"model": "m", "messages": INBOX}).json()
+    aid = r["warden"]["calls"][0]["approval_id"]
+    assert aid and aid not in r["choices"][0]["message"]["content"]
+
+
+def test_without_a_token_nothing_can_approve_over_http():
+    # An agent with a generic HTTP tool on the same machine must not approve its own held call.
+    c = make(reply=HELD)
+    aid = c.post("/v1/chat/completions", json={"model": "m", "messages": INBOX}).json()["warden"]["calls"][0]["approval_id"]
+    r = c.post(f"/approvals/{aid}/approve")
+    assert r.status_code == 403 and "warden approve" in r.json()["detail"]
+    assert c.post(f"/approvals/{aid}/deny").status_code == 403
+    again = c.post("/v1/chat/completions", json={"model": "m", "messages": INBOX}).json()
+    assert again["warden"]["calls"][0]["decision"] == "hold"
+    assert c.get("/stats").json()["protected"] is False
+
+
+def test_with_a_token_the_dashboard_can_approve():
+    c = make(token="s3cret", reply=HELD)
+    aid = c.post("/v1/chat/completions", json={"model": "m", "messages": INBOX}).json()["warden"]["calls"][0]["approval_id"]
+    auth = {"Authorization": "Bearer s3cret"}
+    assert c.post(f"/approvals/{aid}/approve").status_code == 401
+    assert c.post(f"/approvals/{aid}/approve", headers=auth).json()["status"] == "approved"
+    assert c.get("/stats", headers=auth).json()["protected"] is True
+
+
+def test_without_a_token_data_is_only_served_to_localhost():
+    # A web page using DNS rebinding reaches 127.0.0.1 with its own host name.
+    c = make()
+    for path in ("/decisions", "/stats", "/approvals", "/reports"):
+        assert c.get(path, headers={"Host": "evil.example"}).status_code == 403, path
+        assert c.get(path, headers={"Host": "127.0.0.1:8700"}).status_code == 200, path
+    assert c.get("/decisions", headers={"Host": "[::1]:8700"}).status_code == 200
+    # agents and checks are not affected
+    assert c.post("/check", json={"tool": "search", "args": {}}, headers={"Host": "evil.example"}).status_code == 200

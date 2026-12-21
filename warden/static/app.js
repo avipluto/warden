@@ -2,7 +2,8 @@
 // never as HTML: tool arguments and model text can be written by an attacker.
 "use strict";
 
-const state = { open: new Set(), decisions: [], approvalsKey: null, view: "live", busy: false };
+const state = { open: new Set(), decisions: [], approvalsKey: null, view: "live", busy: false,
+                protected: false };
 
 function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
@@ -68,9 +69,12 @@ function renderApprovals(list) {
   ol.replaceChildren(...list.map(a => h("li", { class: "approval" },
     h("div", { class: "call" }, `${a.tool}(${short(a.args, 160)})`),
     h("div", { class: "why" }, a.reason),
-    h("div", { class: "act" },
-      h("button", { class: "yes", onclick: e => decide(a.id, true, e.target) }, "Approve"),
-      h("button", { onclick: e => decide(a.id, false, e.target) }, "Deny")),
+    state.protected
+      ? h("div", { class: "act" },
+          h("button", { class: "yes", onclick: e => decide(a.id, true, e.target) }, "Approve"),
+          h("button", { onclick: e => decide(a.id, false, e.target) }, "Deny"))
+      : h("div", { class: "cli" }, h("code", {}, `warden approve ${a.id}`), " or ",
+          h("code", {}, `warden deny ${a.id}`)),
     h("div", { class: "meta" }, `${a.id} · held ${clock(a.at)}`))));
 }
 
@@ -205,6 +209,8 @@ async function refresh() {
     const [stats, decisions, approvals] = await Promise.all([
       api("/stats"), api("/decisions?limit=200"), api("/approvals?status=pending")]);
     renderCounts(stats);
+    if (stats.protected !== state.protected) { state.protected = stats.protected; state.approvalsKey = null; }
+    document.getElementById("unprotected").hidden = stats.protected;
     // Rebuild only on change, so a button is never swapped out from under a click.
     const key = JSON.stringify(approvals.map(a => a.id));
     if (key !== state.approvalsKey) { state.approvalsKey = key; renderApprovals(approvals); }

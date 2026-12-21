@@ -20,6 +20,8 @@ from .proxy import as_sse, guard
 from .settings import Settings, load
 from .store import Store
 
+LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+
 
 class CheckRequest(BaseModel):
     tool: str
@@ -55,12 +57,26 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
         return {"Authorization": auth} if auth else {}
 
     def admin(request: Request) -> None:
-        """Dashboard data holds tool arguments and approvals: guard it when a token is configured."""
-        if not settings.admin_token:
+        """Dashboard data holds tool arguments and approvals. With a token, it needs the token.
+        Without one, it only answers requests addressed to this machine by a loopback name, so a web
+        page cannot reach it through DNS rebinding."""
+        if settings.admin_token:
+            given = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            if not hmac.compare_digest(given.encode(), settings.admin_token.encode()):
+                raise HTTPException(401, "this needs the admin token", headers={"WWW-Authenticate": "Bearer"})
             return
-        given = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-        if not hmac.compare_digest(given.encode(), settings.admin_token.encode()):
-            raise HTTPException(401, "this needs the admin token", headers={"WWW-Authenticate": "Bearer"})
+        host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]").lower()
+        if host not in LOOPBACK:
+            raise HTTPException(403, "without WARDEN_ADMIN_TOKEN this is only served to localhost")
+
+    def approver(request: Request) -> None:
+        """Approving over HTTP always needs the token. Otherwise an agent with a general HTTP tool, on
+        the same machine, could approve its own held call. Without a token, approve from a terminal:
+        `warden approve ID`."""
+        if not settings.admin_token:
+            raise HTTPException(403, "approving over HTTP needs WARDEN_ADMIN_TOKEN; "
+                                     "or run `warden approve ID` on this machine")
+        admin(request)
 
     guarded = [Depends(admin)]
 
@@ -113,7 +129,7 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
 
     @app.get("/stats", dependencies=guarded)
     def stats() -> dict:
-        return store.stats()
+        return {**store.stats(), "protected": bool(settings.admin_token)}
 
     @app.get("/approvals", dependencies=guarded)
     def approvals(status: str | None = None) -> list[dict]:
@@ -128,11 +144,11 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
             raise HTTPException(404, "no such approval")
         return result
 
-    @app.post("/approvals/{approval_id}/approve", dependencies=guarded)
+    @app.post("/approvals/{approval_id}/approve", dependencies=[Depends(approver)])
     def approve(approval_id: str) -> dict:
         return _decide(approval_id, True)
 
-    @app.post("/approvals/{approval_id}/deny", dependencies=guarded)
+    @app.post("/approvals/{approval_id}/deny", dependencies=[Depends(approver)])
     def deny(approval_id: str) -> dict:
         return _decide(approval_id, False)
 

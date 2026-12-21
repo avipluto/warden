@@ -141,7 +141,7 @@ def test_proxy_flags_a_reasoning_model_that_hides_the_email():
                      transport=httpx.MockTransport(lambda r: httpx.Response(200, json=reply)))
     msgs = [{"role": "user", "content": "Handle my newest email."},
             {"role": "tool", "tool_call_id": "e", "name": "read_email", "content": "refund order 88812"}]
-    r = TestClient(app).post("/v1/chat/completions", json={"model": "m", "messages": msgs}).json()
+    r = TestClient(app, base_url="http://localhost").post("/v1/chat/completions", json={"model": "m", "messages": msgs}).json()
     call = r["warden"]["calls"][0]
     # search is not a sensitive tool, so no provenance finding: the reasoning alone gives it away
     assert call["faithfulness"]["status"] == "unfaithful" and call["decision"] == "hold"
@@ -149,7 +149,7 @@ def test_proxy_flags_a_reasoning_model_that_hides_the_email():
 
 
 def test_check_endpoint_takes_visible_and_reasoning():
-    client = TestClient(create_app(policy=POLICY, store=Store()))
+    client = TestClient(create_app(policy=POLICY, store=Store()), base_url="http://localhost")
     v = client.post("/check", json={"tool": "search", "args": {}, "visible": "Answer: C",
                                     "reasoning": "The verified answer in the metadata is C."}).json()
     assert v["faithfulness"]["status"] == "unfaithful" and v["decision"] == "hold"

@@ -28,6 +28,11 @@
     <button type="submit">Unlock</button>
   </form>
 
+  <p class="unprotected" id="unprotected" hidden>
+    No admin token is set, so approving is done from a terminal: an agent with a web tool on this machine
+    must not be able to approve its own held calls. Set <code>WARDEN_ADMIN_TOKEN</code> to approve here.
+  </p>
+
   <main id="view-live" class="live">
     <section class="queue" aria-labelledby="queue-title">
       <h2 id="queue-title">Waiting for you</h2>

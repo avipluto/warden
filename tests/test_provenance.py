@@ -145,7 +145,7 @@ def test_on_unseen_can_be_made_strict():
 # --- service and command line -------------------------------------------------------------------
 
 def test_service_session_flow():
-    client = TestClient(create_app(policy=POLICY))
+    client = TestClient(create_app(policy=POLICY), base_url="http://localhost")
     r = client.post("/sessions/s1/context", json={"source": "user", "content": "Summarise my inbox"})
     assert r.status_code == 201 and r.json()["trusted"] is True
     r = client.post("/sessions/s1/context", json={"source": "tool:read_email", "content": INJECTED_EMAIL})

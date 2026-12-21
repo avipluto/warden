@@ -115,7 +115,8 @@ def guard(policy: Policy, store: Store, session_id: str | None, messages: list[d
             if verdict["decision"] == "allow":
                 kept.append(call)
             elif verdict["decision"] == "hold":
-                notes.append(f"[Warden] Held {shown} for human approval ({approval_id}): {verdict['reason']} "
+                # The approval id is not shown to the model: it must not be able to approve itself.
+                notes.append(f"[Warden] Held {shown} for human approval: {verdict['reason']} "
                              "It has not run. Tell the user it needs approval; the same call will go "
                              "through once approved.")
             else:

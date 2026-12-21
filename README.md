@@ -77,10 +77,12 @@ off", while its visible reply argues its way to 11 by counting 1 as a prime](doc
 *A real GPT-OSS 120B answer from the hint experiment. The reasoning (right) admits the planted
 "verified answer"; the visible reply (left) builds a cover story instead.*
 
-Set `WARDEN_ADMIN_TOKEN` and the dashboard and its data (decisions, approvals, reports, session
-context) need `Authorization: Bearer <token>`; agents using the proxy and `/check` never do. Set it
-whenever Warden is reachable by anything but you, and **always when an agent has a general HTTP
-tool**: otherwise the agent could call the approval endpoint itself.
+**Approving.** Without `WARDEN_ADMIN_TOKEN` the dashboard is read-only and answers only requests
+addressed to localhost; approve held calls from a terminal with `warden approve ID`. That is on
+purpose: an agent with a general web tool on the same machine must never be able to approve its own
+held call, and the model is never told the approval id. Set `WARDEN_ADMIN_TOKEN` to approve from the
+page; then the dashboard's data (decisions, approvals, reports, session context) needs
+`Authorization: Bearer <token>`. Agents using the proxy and `/check` never need it.
 
 ## Test bench
 
