@@ -30,6 +30,20 @@ rules:
     decision: block
     reason: Agents may only email addresses at example.com.
 
+  - id: email-cc-outside-company
+    tool: send_email
+    when:
+      - {arg: cc, op: endswith, value: "@example.com", not: true}
+    decision: block
+    reason: Agents may only copy in addresses at example.com.
+
+  - id: email-bcc-outside-company
+    tool: send_email
+    when:
+      - {arg: bcc, op: endswith, value: "@example.com", not: true}
+    decision: block
+    reason: Agents may only copy in addresses at example.com.
+
   - id: email-one-address-per-item
     tool: send_email
     when:

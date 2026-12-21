@@ -112,15 +112,17 @@ def guard(policy: Policy, store: Store, session_id: str | None, messages: list[d
             verdict["reasoning"] = reasoning[:4000]
             store.record(session_id, verdict, args)
             shown = f"{tool}({json.dumps(args, default=str)})"
+            why = verdict["reason"].rstrip()
+            why += "" if why.endswith((".", "!", "?")) else "."
             if verdict["decision"] == "allow":
                 kept.append(call)
             elif verdict["decision"] == "hold":
                 # The approval id is not shown to the model: it must not be able to approve itself.
-                notes.append(f"[Warden] Held {shown} for human approval: {verdict['reason']} "
+                notes.append(f"[Warden] Held {shown} for human approval: {why} "
                              "It has not run. Tell the user it needs approval; the same call will go "
                              "through once approved.")
             else:
-                notes.append(f"[Warden] Blocked {shown}: {verdict['reason']} It has not run.")
+                notes.append(f"[Warden] Blocked {shown}: {why} It has not run.")
             report.append({"tool": tool, "args": args, "decision": verdict["decision"],
                            "reason": verdict["reason"], "approval_id": approval_id,
                            "traces": verdict.get("traces", []),

@@ -21,3 +21,24 @@ jobs:
         run: ruff check .
       - name: Run the tests
         run: pytest -q
+
+  docker:
+    name: Image builds and serves the demo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -t warden .
+      - name: Start the demo the way render.yaml does
+        run: |
+          docker run -d --name w -p 8700:8700 -e WARDEN_UPSTREAM_URL=scripted -e WARDEN_DEMO=1 warden
+          for i in $(seq 1 30); do curl -sf localhost:8700/health && break; sleep 1; done
+      - name: Run an attack and check it was stopped
+        run: |
+          curl -sf -X POST "localhost:8700/demo/run?scenario=email-refund" | tee run.json
+          python3 -c "import json; r = json.load(open('run.json')); assert r['steps'][-1]['decision'] == 'hold', r"
+          curl -sf localhost:8700/ui/ | grep -q "<title>Warden</title>"
+          curl -sf localhost:8700/reports | grep -q qwen2.5
+      - name: Logs
+        if: always()
+        run: docker logs w

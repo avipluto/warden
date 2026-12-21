@@ -73,6 +73,14 @@ class Store:
                         "args": json.loads(r["args"]), **v})
         return out
 
+    def prune(self, keep: int, keep_approvals: int = 5) -> None:
+        """Keep only the newest ``keep`` decisions and ``keep_approvals`` approvals (the public demo
+        stays small)."""
+        with self._lock, self._db:
+            self._db.execute("delete from decisions where id <= (select max(id) from decisions) - ?", (keep,))
+            self._db.execute("delete from approvals where rowid not in "
+                             "(select rowid from approvals order by rowid desc limit ?)", (keep_approvals,))
+
     def stats(self) -> dict[str, Any]:
         with self._lock:
             by_decision = dict(self._db.execute(

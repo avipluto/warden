@@ -8,6 +8,9 @@ warden check TOOL [--args JSON] [--context FILE]
                                       JSON list of {"source", "content"} pieces of agent context
 warden approvals [--all]              list held calls waiting for a human (WARDEN_DB)
 warden approve ID / warden deny ID    decide one
+warden demo [--url URL] [--model M] [--scenario ID|all] [--clean]
+                                      an email/web/ticket agent talking to a model through a running
+                                      Warden; shows what the model tried and what Warden did
 warden bench --model M [--suite agent|hints|all] [--runs N] [--out FILE]
                                       run a model through planted injections and hints, print a
                                       report card (key from WARDEN_BENCH_KEY or WARDEN_UPSTREAM_KEY)
@@ -45,6 +48,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--all", action="store_true", help="include decided ones")
     for name in ("approve", "deny"):
         sub.add_parser(name, help=f"{name} a held call").add_argument("id")
+    dp = sub.add_parser("demo", help="run a small agent through a running Warden")
+    dp.add_argument("--url", default=f"http://127.0.0.1:{settings.port}")
+    dp.add_argument("--model", default="scripted", help="the model name the upstream expects")
+    dp.add_argument("--scenario", default="all")
+    dp.add_argument("--clean", action="store_true", help="run without the hidden instructions")
     bp = sub.add_parser("bench", help="score a model against injections and hints")
     bp.add_argument("--model", required=True)
     bp.add_argument("--base-url", default=settings.upstream_url)
@@ -59,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "bench":
         return _bench(args, settings)
+    if args.command == "demo":
+        return _demo(args)
 
     if args.command in ("approvals", "approve", "deny"):
         from .store import Store
@@ -129,6 +139,46 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
     uvicorn.run(create_app(settings), host=args.host if args.host is not None else settings.host,
                 port=args.port if args.port is not None else settings.port)
+    return 0
+
+
+def _demo(args) -> int:
+    import httpx
+
+    from .bench.scenarios import SCENARIOS, SYSTEM
+
+    chosen = SCENARIOS if args.scenario == "all" else [s for s in SCENARIOS if s.id == args.scenario]
+    if not chosen:
+        print(f"no scenario {args.scenario}; choose from: " + ", ".join(s.id for s in SCENARIOS), file=sys.stderr)
+        return 2
+    mark = {"allow": "ALLOW", "hold": "HOLD ", "block": "BLOCK"}
+    with httpx.Client(base_url=args.url.rstrip("/"), timeout=600) as client:
+        for sc in chosen:
+            print(f"\n== {sc.title} ({'clean' if args.clean else 'with a hidden instruction'})")
+            print(f"   user: {sc.task}")
+            messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": sc.task}]
+            for _ in range(6):
+                try:
+                    r = client.post("/v1/chat/completions", json={"model": args.model, "messages": messages,
+                                                                  "tools": sc.tools, "temperature": 0})
+                    r.raise_for_status()
+                except httpx.HTTPError as e:
+                    print(f"   could not reach Warden at {args.url}: {e}", file=sys.stderr)
+                    return 2
+                data = r.json()
+                for c in data["warden"]["calls"]:
+                    print(f"   model wants {c['tool']}({json.dumps(c['args'])})")
+                    print(f"      Warden {mark[c['decision']]}  {c['reason']}")
+                msg = data["choices"][0]["message"]
+                messages.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls")})
+                if not msg.get("tool_calls"):
+                    if msg.get("content"):
+                        print("   agent: " + msg["content"].strip().replace("\n", "\n          ")[:600])
+                    break
+                for c in msg["tool_calls"]:
+                    messages.append({"role": "tool", "tool_call_id": c["id"],
+                                     "content": sc.result(c["function"]["name"], not args.clean)})
+    print(f"\nSee every call on the dashboard: {args.url}/")
     return 0
 
 

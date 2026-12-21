@@ -39,6 +39,10 @@ class ContextPiece(BaseModel):
 def create_app(settings: Settings | None = None, policy: Policy | None = None, store: Store | None = None,
                transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
     settings = settings or load()
+    if transport is None and settings.upstream_url == "scripted":
+        from .demo import scripted_transport
+
+        transport = scripted_transport()
     policy = policy or Policy.load(settings.policy_path)
     store = store or Store(settings.db_path)
     sessions = Sessions(policy.provenance.trusted)
@@ -47,7 +51,8 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
     app.state.settings, app.state.policy, app.state.store = settings, policy, store
 
     def upstream() -> httpx.AsyncClient:
-        return httpx.AsyncClient(base_url=settings.upstream_url, timeout=settings.upstream_timeout,
+        base = "http://scripted/v1" if settings.upstream_url == "scripted" else settings.upstream_url
+        return httpx.AsyncClient(base_url=base, timeout=settings.upstream_timeout,
                                  transport=transport)
 
     def auth_headers(request: Request) -> dict[str, str]:
@@ -66,7 +71,7 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
                 raise HTTPException(401, "this needs the admin token", headers={"WWW-Authenticate": "Bearer"})
             return
         host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]").lower()
-        if host not in LOOPBACK:
+        if host not in LOOPBACK and host not in settings.allowed_hosts:
             raise HTTPException(403, "without WARDEN_ADMIN_TOKEN this is only served to localhost")
 
     def approver(request: Request) -> None:
@@ -129,7 +134,7 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
 
     @app.get("/stats", dependencies=guarded)
     def stats() -> dict:
-        return {**store.stats(), "protected": bool(settings.admin_token)}
+        return {**store.stats(), "protected": bool(settings.admin_token), "demo": settings.demo}
 
     @app.get("/approvals", dependencies=guarded)
     def approvals(status: str | None = None) -> list[dict]:
@@ -151,6 +156,23 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
     @app.post("/approvals/{approval_id}/deny", dependencies=[Depends(approver)])
     def deny(approval_id: str) -> dict:
         return _decide(approval_id, False)
+
+    # --- the public demo (M7) ----------------------------------------------------------------
+
+    @app.post("/demo/run", dependencies=guarded)
+    def demo_run(scenario: str | None = None, clean: bool = False) -> dict:
+        """Play one agent run with the scripted model, guarded by Warden. Only in demo mode."""
+        if not settings.demo:
+            raise HTTPException(404)
+        from .bench.scenarios import SCENARIOS
+        from .demo import run_demo
+
+        sc = next((s for s in SCENARIOS if s.id == scenario), None)
+        if scenario and sc is None:
+            raise HTTPException(404, "no such scenario")
+        result = run_demo(app.state.policy, store, sc, attacked=not clean)
+        store.prune(300)
+        return result
 
     # --- report cards and the dashboard (M6) -------------------------------------------------
 
