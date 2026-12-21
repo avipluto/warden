@@ -1,0 +1,13 @@
+# The public demo on Render's free plan: the built-in scripted model, no keys, no external services.
+# The dashboard is read-only (no admin token), so visitors can watch and run attacks but not approve.
+services:
+  - type: web
+    name: warden-demo
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: WARDEN_UPSTREAM_URL
+        value: scripted
+      - key: WARDEN_DEMO
+        value: "1"

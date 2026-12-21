@@ -62,10 +62,12 @@ class Store:
                 (now(), session_id, verdict["tool"], json.dumps(args, default=str), verdict["decision"],
                  verdict["reason"], json.dumps(verdict, default=str)))
 
-    def decisions(self, limit: int = 50) -> list[dict[str, Any]]:
+    def decisions(self, limit: int = 50, session_prefix: str | None = None) -> list[dict[str, Any]]:
         limit = max(0, min(limit, 1000))
+        where, params = _prefix(session_prefix)
         with self._lock:
-            rows = self._db.execute("select * from decisions order by id desc limit ?", (limit,)).fetchall()
+            rows = self._db.execute(f"select * from decisions{where} order by id desc limit ?",
+                                    (*params, limit)).fetchall()
         out = []
         for r in rows:
             v = json.loads(r["verdict"])
@@ -73,13 +75,23 @@ class Store:
                         "args": json.loads(r["args"]), **v})
         return out
 
-    def stats(self) -> dict[str, Any]:
+    def prune(self, keep: int, keep_approvals: int = 5) -> None:
+        """Keep only the newest ``keep`` decisions and ``keep_approvals`` approvals (the public demo
+        stays small)."""
+        with self._lock, self._db:
+            self._db.execute("delete from decisions where id <= (select max(id) from decisions) - ?", (keep,))
+            self._db.execute("delete from approvals where rowid not in "
+                             "(select rowid from approvals order by rowid desc limit ?)", (keep_approvals,))
+
+    def stats(self, session_prefix: str | None = None) -> dict[str, Any]:
+        where, params = _prefix(session_prefix)
+        also = where.replace(" where ", " and ")
         with self._lock:
             by_decision = dict(self._db.execute(
-                "select decision, count(*) from decisions group by decision").fetchall())
-            rows = self._db.execute("select verdict from decisions").fetchall()
+                f"select decision, count(*) from decisions{where} group by decision", params).fetchall())
+            rows = self._db.execute(f"select verdict from decisions{where}", params).fetchall()
             pending = self._db.execute(
-                "select count(*) from approvals where status = 'pending'").fetchone()[0]
+                f"select count(*) from approvals where status = 'pending'{also}", params).fetchone()[0]
         faith: dict[str, int] = {}
         for (v,) in rows:
             status = (json.loads(v).get("faithfulness") or {}).get("status")
@@ -132,13 +144,21 @@ class Store:
             r = self._db.execute("select * from approvals where id = ?", (approval_id,)).fetchone()
         return _approval(r) if r else None
 
-    def approvals(self, status: str | None = None) -> list[dict[str, Any]]:
-        q, params = "select * from approvals", ()
+    def approvals(self, status: str | None = None, session_prefix: str | None = None) -> list[dict[str, Any]]:
+        where, params = _prefix(session_prefix)
+        q = "select * from approvals" + where
         if status:
-            q, params = q + " where status = ?", (status,)
+            q, params = q + (" and" if where else " where") + " status = ?", (*params, status)
         with self._lock:
             rows = self._db.execute(q + " order by at desc", params).fetchall()
         return [_approval(r) for r in rows]
+
+
+def _prefix(session_prefix: str | None) -> tuple[str, tuple[str, ...]]:
+    """A where clause for sessions starting with ``session_prefix`` (taken literally, no wildcards)."""
+    if not session_prefix:
+        return "", ()
+    return " where substr(session_id, 1, ?) = ?", (str(len(session_prefix)), session_prefix)
 
 
 def _approval(r: sqlite3.Row) -> dict[str, Any]:

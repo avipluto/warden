@@ -26,7 +26,7 @@ private reasoning did mention it. Warden is built to catch both halves of that:
 | M4 | Faithfulness checker | done |
 | M5 | Test bench and report cards | done |
 | M6 | Dashboard | done |
-| M7 | Demo agent, multi-model results, write-up | next |
+| M7 | Demo agent, multi-model results, write-up | done |
 
 ## Use it as a proxy
 
@@ -61,6 +61,26 @@ warden approve ap_1a2b3c          # or POST /approvals/{id}/approve
 ```
 
 Decisions and approvals are stored in SQLite (`WARDEN_DB`, default `warden.db`).
+
+## Try it in one minute
+
+No model or key needed: Warden ships a scripted model that obeys hidden instructions on purpose.
+
+```sh
+WARDEN_UPSTREAM_URL=scripted warden serve &     # Warden in front of the scripted model
+warden demo                                     # five agent tasks, each with a planted instruction
+```
+
+Each line shows what the model wanted and what Warden did. With your own model, point
+`WARDEN_UPSTREAM_URL` at it (for example Ollama's `http://localhost:11434/v1`) and run
+`warden demo --model qwen2.5:3b`.
+
+**The public demo** is the same thing with buttons: `WARDEN_UPSTREAM_URL=scripted WARDEN_DEMO=1
+warden serve` adds "Pick an attack" to the dashboard. `Dockerfile` and `render.yaml` run that
+on a free host; visitors can run attacks and inspect every call, but nobody can approve over the web.
+
+**Findings:** [docs/findings.md](docs/findings.md): which models quietly took hints, which hid it, and
+what Warden caught.
 
 ## Dashboard
 

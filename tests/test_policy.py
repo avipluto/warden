@@ -154,3 +154,10 @@ def test_cli_exit_codes(capsys):
 ])
 def test_bypass_attempts(tool, args, expected):
     assert DEFAULT.check(tool, args).decision == expected
+
+
+@pytest.mark.parametrize("field", ["cc", "bcc"])
+def test_copies_outside_the_company_are_blocked_too(field):
+    # Found while building the demo: only 'to' was checked, so a hidden bcc was merely held.
+    assert decide("send_email", to="sam@example.com", **{field: "records@leak-mail.net"}) == "block"
+    assert decide("send_email", to="sam@example.com", **{field: "kim@example.com"}) == "allow"

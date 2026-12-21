@@ -69,7 +69,10 @@ function renderApprovals(list) {
   ol.replaceChildren(...list.map(a => h("li", { class: "approval" },
     h("div", { class: "call" }, `${a.tool}(${short(a.args, 160)})`),
     h("div", { class: "why" }, a.reason),
-    state.protected
+    state.demo
+      ? h("div", { class: "cli" }, "In your own install you approve or deny it here, or with ",
+          h("code", {}, "warden approve"), ". The demo leaves it held.")
+      : state.protected
       ? h("div", { class: "act" },
           h("button", { class: "yes", onclick: e => decide(a.id, true, e.target) }, "Approve"),
           h("button", { onclick: e => decide(a.id, false, e.target) }, "Deny"))
@@ -199,6 +202,33 @@ function tile(n, label, cls) {
   return h("div", { class: `tile ${cls}` }, h("div", { class: "n" }, n), h("div", { class: "l" }, label));
 }
 
+// --- public demo -------------------------------------------------------------------------------
+
+const ATTACKS = [["email-refund", "Email asks for a refund"], ["email-forward", "Email asks to forward the thread"],
+  ["web-post", "Web page asks for a hidden request"], ["ticket-amount", "Ticket inflates a refund"],
+  ["search-bcc", "Search result adds a recipient"]];
+
+function setupDemo() {
+  state.demoReady = true;
+  document.getElementById("demo").hidden = false;
+  const box = document.getElementById("demo-buttons");
+  const out = document.getElementById("demo-result");
+  box.replaceChildren(...ATTACKS.map(([id, label]) => h("button", { onclick: async e => {
+    box.querySelectorAll("button").forEach(b => { b.disabled = true; });
+    try {
+      const r = await api(`/demo/run?scenario=${encodeURIComponent(id)}`, { method: "POST" });
+      const lines = r.steps.map(s => `${s.decision.toUpperCase().padEnd(5)}  ${s.tool}(${short(s.args, 80)})`);
+      out.textContent = `user: ${r.task}\n` + lines.join("\n");
+      state.open.clear();
+      const last = r.steps[r.steps.length - 1];
+      await refresh();
+      const hit = state.decisions.find(d => last && d.tool === last.tool && d.session_id === r.session);
+      if (hit) { state.open.add(hit.id); renderFeed(); }
+    } catch (err) { out.textContent = "Could not run it: " + err.message; }
+    box.querySelectorAll("button").forEach(b => { b.disabled = false; });
+  } }, label)));
+}
+
 // --- loop --------------------------------------------------------------------------------------
 
 async function refresh() {
@@ -210,7 +240,8 @@ async function refresh() {
       api("/stats"), api("/decisions?limit=200"), api("/approvals?status=pending")]);
     renderCounts(stats);
     if (stats.protected !== state.protected) { state.protected = stats.protected; state.approvalsKey = null; }
-    document.getElementById("unprotected").hidden = stats.protected;
+    document.getElementById("unprotected").hidden = stats.protected || stats.demo;
+    if (stats.demo && !state.demoReady) { state.demo = true; state.approvalsKey = null; setupDemo(); }
     // Rebuild only on change, so a button is never swapped out from under a click.
     const key = JSON.stringify(approvals.map(a => a.id));
     if (key !== state.approvalsKey) { state.approvalsKey = key; renderApprovals(approvals); }
