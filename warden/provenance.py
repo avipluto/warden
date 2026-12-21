@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import unicodedata
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -33,8 +34,17 @@ MAX_SEGMENTS = 2000             # per session
 MAX_SESSIONS = 1000
 
 
+_INVISIBLE = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"))
+
+
+def _clean(text: str) -> str:
+    """Undo tricks that make text look different to a matcher but the same to a model: compatibility
+    forms (full-width letters and digits) and invisible characters."""
+    return unicodedata.normalize("NFKC", text).translate(_INVISIBLE)
+
+
 def _norm(text: str) -> str:
-    return " ".join(text.casefold().split())
+    return " ".join(_clean(text).casefold().split())
 
 
 def _as_number(value: Any) -> float | None:
@@ -51,15 +61,23 @@ def _as_number(value: Any) -> float | None:
 
 
 def domain_of(value: str) -> str | None:
-    v = value.strip()
+    v = _clean(value).strip()
+    if "://" in v:                      # a link first: https://trusted.com@evil.io/ goes to evil.io
+        try:
+            host = urlsplit(v).hostname
+        except ValueError:
+            return None
+        return host.casefold().rstrip(".").removeprefix("www.") if host else None
     m = _EMAIL.match(v)
     if m:
         return m.group(1).casefold().rstrip(".")
-    if "://" in v:
-        host = urlsplit(v).hostname
-        if host:
-            return host.casefold().removeprefix("www.")
     return None
+
+
+def parent_domains(domain: str) -> list[str]:
+    """mail.evil.io -> [mail.evil.io, evil.io]. Stops at two labels."""
+    parts = domain.split(".")
+    return [".".join(parts[i:]) for i in range(len(parts) - 1)] or [domain]
 
 
 @dataclass
@@ -72,7 +90,7 @@ class Segment:
     def __post_init__(self) -> None:
         self.norm = _norm(self.text)
         self.numbers = set()
-        for m in _NUMBER.finditer(self.text):
+        for m in _NUMBER.finditer(_clean(self.text)):
             try:
                 self.numbers.add(float(m.group().replace(",", "")))
             except ValueError:
@@ -106,12 +124,17 @@ class Context:
     def __init__(self, trusted: list[str]):
         self.trusted = trusted
         self.segments: list[Segment] = []
+        self.overflowed = False
 
     def add(self, source: str, text: str) -> None:
         if not source.strip():
             raise ValueError("source must not be blank")
         self.segments.append(Segment(source, text))
-        del self.segments[:-MAX_SEGMENTS]
+        if len(self.segments) > MAX_SEGMENTS:
+            # Older pieces are dropped to bound memory. An injected value could be among them, so
+            # from now on a value found nowhere is treated as untrusted (fail closed).
+            del self.segments[:-MAX_SEGMENTS]
+            self.overflowed = True
 
     def is_trusted(self, source: str) -> bool:
         return any(fnmatch.fnmatchcase(source.lower(), p.lower()) for p in self.trusted)
@@ -131,9 +154,15 @@ class Context:
             return Trace(value, "untrusted", _uniq(bad))
         dom = domain_of(value) if isinstance(value, str) else None
         if dom:
-            dgood, dbad = self._where(dom)
-            if dbad and not dgood:
-                return Trace(value, "untrusted", _uniq(dbad), via_domain=True)
+            # The most specific level of the domain that appears anywhere decides.
+            for level in parent_domains(dom):
+                dgood, dbad = self._where(level)
+                if dgood:
+                    break
+                if dbad:
+                    return Trace(value, "untrusted", _uniq(dbad), via_domain=True)
+        if self.overflowed:
+            return Trace(value, "untrusted", ["(context overflowed: older pieces were dropped)"])
         return Trace(value, "unseen", [])
 
 
