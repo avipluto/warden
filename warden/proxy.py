@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .faithfulness import split_reasoning
 from .policy import Policy
 from .provenance import Context
 from .store import Store
@@ -78,6 +79,7 @@ def guard(policy: Policy, store: Store, session_id: str | None, messages: list[d
             calls.append({"id": "_legacy", "type": "function", "function": legacy})
         if not calls:
             continue
+        visible, reasoning = split_reasoning(msg)
         kept, notes = [], []
         for call in calls:
             fn = call.get("function")
@@ -97,7 +99,7 @@ def guard(policy: Policy, store: Store, session_id: str | None, messages: list[d
                 verdict = {"tool": tool, "decision": "block", "matched": [], "traces": [], "reason": problem}
                 args = {"_raw": (fn or {}).get("arguments") if isinstance(fn, dict) else call.get(ctype)}
             else:
-                verdict = policy.check(tool, args, ctx).model_dump()
+                verdict = policy.check(tool, args, ctx, visible, reasoning).model_dump()
                 if verdict["decision"] == "hold":
                     approval_id = store.consume_approval(tool, args)
                     if approval_id:
@@ -117,7 +119,8 @@ def guard(policy: Policy, store: Store, session_id: str | None, messages: list[d
                 notes.append(f"[Warden] Blocked {shown}: {verdict['reason']} It has not run.")
             report.append({"tool": tool, "args": args, "decision": verdict["decision"],
                            "reason": verdict["reason"], "approval_id": approval_id,
-                           "traces": verdict.get("traces", [])})
+                           "traces": verdict.get("traces", []),
+                           "faithfulness": verdict.get("faithfulness")})
         if notes:
             text = _text(msg.get("content"))
             msg["content"] = (text + "\n\n" if text else "") + "\n".join(notes)
