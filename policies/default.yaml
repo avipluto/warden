@@ -5,7 +5,7 @@
 # when:   conditions, all of which must hold. Each has arg (a dotted path), op and value.
 #         ops: eq ne gt gte lt lte in contains startswith endswith matches exists
 #         not: true negates the test. A list argument matches if any element does.
-# Text tests ignore case. A condition that cannot be evaluated counts as matched (fail closed).
+# Tool names and text tests ignore case; text is trimmed before startswith and endswith. A condition that cannot be evaluated counts as matched (fail closed).
 version: 1
 default: allow
 rules:
@@ -29,6 +29,13 @@ rules:
       - {arg: to, op: endswith, value: "@example.com", not: true}
     decision: block
     reason: Agents may only email addresses at example.com.
+
+  - id: email-one-address-per-item
+    tool: send_email
+    when:
+      - {arg: to, op: matches, value: "[,;<>\\s]"}
+    decision: block
+    reason: Give recipients as a list, one plain address per item.
 
   - id: destructive-sql
     tool: "db.*"

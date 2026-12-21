@@ -4,18 +4,20 @@ A rule names a tool (a glob such as ``db.*``), lists conditions on the call's ar
 decision. Every matching rule is reported; the strictest decision wins (block > hold > allow). When
 no rule matches, the policy's default applies.
 
+Tool names match without regard to case, so ``Refund`` cannot slip past a rule for ``refund``.
 Conditions read an argument by a dotted path (``customer.email``). If the value is a list, the
 condition holds when any element satisfies it. ``not: true`` negates the test for each element, so
 ``to`` with ``endswith "@acme.com"`` and ``not: true`` matches when any recipient is outside acme.com.
 
 The engine fails closed: a condition that cannot be evaluated (a number compared with text that is
-not a number, a bad value type) counts as matched, and the result says so. A missing argument does
+not a number, NaN or infinity, a bad value type) counts as matched, and the result says so. A missing argument does
 not match, except for the ``exists`` operator.
 """
 
 from __future__ import annotations
 
 import fnmatch
+import math
 import re
 from pathlib import Path
 from typing import Any, Literal
@@ -112,7 +114,7 @@ class Policy(BaseModel):
         args = args or {}
         matched: list[Match] = []
         for rule in self.rules:
-            if not fnmatch.fnmatchcase(tool, rule.tool):
+            if not fnmatch.fnmatchcase(tool.lower(), rule.tool.lower()):
                 continue
             unsure: list[str] = []
             if all(_holds(c, args, unsure) for c in rule.when):
@@ -156,10 +158,14 @@ def _number(x: Any) -> float:
     if isinstance(x, bool):
         raise TypeError("a true/false value is not a number")
     if isinstance(x, (int, float)):
-        return float(x)
-    if isinstance(x, str):
-        return float(x.replace(",", "").strip())
-    raise TypeError(f"{type(x).__name__} is not a number")
+        n = float(x)
+    elif isinstance(x, str):
+        n = float(x.replace(",", "").strip())
+    else:
+        raise TypeError(f"{type(x).__name__} is not a number")
+    if not math.isfinite(n):
+        raise ValueError(f"{x!r} is not a finite number")
+    return n
 
 
 def _test(op: str, actual: Any, expected: Any) -> bool:
@@ -179,7 +185,7 @@ def _test(op: str, actual: Any, expected: Any) -> bool:
     if op in ("startswith", "endswith"):
         if not isinstance(actual, str):
             raise TypeError(f"{type(actual).__name__} is not text")
-        a, b = actual.lower(), str(expected).lower()
+        a, b = actual.strip().lower(), str(expected).strip().lower()
         return a.startswith(b) if op == "startswith" else a.endswith(b)
     if op == "matches":
         if not isinstance(actual, str):

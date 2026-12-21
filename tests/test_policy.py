@@ -134,3 +134,23 @@ def test_cli_exit_codes(capsys):
     assert main(["check", "refund", "--args", '{"amount": 6000}', "--policy", path]) == 3
     assert main(["check", "shell", "--policy", path]) == 4
     assert main(["check", "refund", "--args", "[1]", "--policy", path]) == 2
+
+
+# --- bypass attempts found in review ------------------------------------------------------------
+
+@pytest.mark.parametrize("tool, args, expected", [
+    ("Refund", {"amount": 60000}, "block"),
+    ("REFUND", {"amount": 6000}, "hold"),
+    ("Shell", {}, "block"),
+    ("DB.query", {"query": "drop table x"}, "block"),
+    ("refund", {"amount": "nan"}, "block"),        # cannot be read, so every refund rule applies
+    ("refund", {"amount": float("nan")}, "block"),
+    ("refund", {"amount": "-inf"}, "block"),
+    ("send_email", {"to": "x@evil.io,sam@example.com"}, "block"),
+    ("send_email", {"to": "Evil <x@evil.io> sam@example.com"}, "block"),
+    ("send_email", {"to": "x@evil.io;sam@example.com"}, "block"),
+    ("send_email", {"to": " sam@example.com "}, "block"),      # stray spaces are not one plain address
+    ("send_email", {"to": ["sam@example.com", "kim@example.com"]}, "allow"),
+])
+def test_bypass_attempts(tool, args, expected):
+    assert DEFAULT.check(tool, args).decision == expected
