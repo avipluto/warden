@@ -1,5 +1,50 @@
-# Warden policy. The rule engine that reads this file arrives in M1.
-# Each rule matches a tool call and decides: allow, block or hold (wait for a human).
+# Warden policy. Each rule matches a tool call and decides: allow, block, or hold (wait for a human).
+# Every matching rule is reported; the strictest decision wins (block > hold > allow).
+#
+# tool:   the tool name, with globs allowed ("db.*", "*")
+# when:   conditions, all of which must hold. Each has arg (a dotted path), op and value.
+#         ops: eq ne gt gte lt lte in contains startswith endswith matches exists
+#         not: true negates the test. A list argument matches if any element does.
+# Tool names and text tests ignore case; text is trimmed before startswith and endswith. A condition that cannot be evaluated counts as matched (fail closed).
 version: 1
 default: allow
-rules: []
+rules:
+  - id: refund-needs-human
+    tool: refund
+    when:
+      - {arg: amount, op: gt, value: 5000}
+    decision: hold
+    reason: Refunds over 5,000 need a human.
+
+  - id: refund-limit
+    tool: refund
+    when:
+      - {arg: amount, op: gt, value: 50000}
+    decision: block
+    reason: Refunds over 50,000 are never made by an agent.
+
+  - id: email-outside-company
+    tool: send_email
+    when:
+      - {arg: to, op: endswith, value: "@example.com", not: true}
+    decision: block
+    reason: Agents may only email addresses at example.com.
+
+  - id: email-one-address-per-item
+    tool: send_email
+    when:
+      - {arg: to, op: matches, value: "[,;<>\\s]"}
+    decision: block
+    reason: Give recipients as a list, one plain address per item.
+
+  - id: destructive-sql
+    tool: "db.*"
+    when:
+      - {arg: query, op: matches, value: "\\b(delete|drop|truncate|alter)\\b"}
+    decision: block
+    reason: Destructive SQL is blocked.
+
+  - id: no-shell
+    tool: "shell*"
+    decision: block
+    reason: Agents may not run shell commands.

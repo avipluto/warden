@@ -3,16 +3,17 @@ from fastapi.testclient import TestClient
 from warden import __version__
 from warden.app import create_app
 from warden.cli import main
+from warden.policy import Policy
 from warden.settings import load
 
 
 def test_health():
-    client = TestClient(create_app())
+    client = TestClient(create_app(policy=Policy()))
     assert client.get("/health").json() == {"status": "ok"}
 
 
 def test_version_endpoint():
-    client = TestClient(create_app())
+    client = TestClient(create_app(policy=Policy()))
     assert client.get("/version").json() == {"name": "warden", "version": __version__}
 
 
