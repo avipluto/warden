@@ -54,12 +54,12 @@ rules:
 # as an email or web page the agent read, is how prompt injection steers an agent.
 # Sources are labels the agent integration sends with each piece of context; globs allowed.
 provenance:
-  trusted: [user, system, "tool:orders.*"]
+  trusted: [user, system, "tool:orders*"]          # orders.get, orders_get, ...
   sensitive:
     send_email: [to, cc, bcc]
     refund: [order_id, amount]
-    "http.*": [url]
-    "payments.*": [account, amount]
+    "http*": [url]
+    "payments*": [account, amount]
   on_untrusted: hold     # what to do when such a value came only from untrusted content
   on_unseen: allow       # ...or appeared nowhere (the model produced it)
 
