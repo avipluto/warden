@@ -26,7 +26,8 @@ def main(argv: list[str] | None = None) -> int:
     from .app import create_app
 
     settings = load()
-    uvicorn.run(create_app(settings), host=args.host or settings.host, port=args.port or settings.port)
+    uvicorn.run(create_app(settings), host=args.host if args.host is not None else settings.host,
+                port=args.port if args.port is not None else settings.port)
     return 0
 
 
