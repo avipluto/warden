@@ -31,7 +31,7 @@ jobs:
         run: docker build -t warden .
       - name: Start the demo the way render.yaml does
         run: |
-          docker run -d --name w -p 8700:8700 -e WARDEN_UPSTREAM_URL=scripted -e WARDEN_DEMO=1 warden
+          docker run -d --name warden-demo -p 8700:8700 -e WARDEN_UPSTREAM_URL=scripted -e WARDEN_DEMO=1 warden
           for i in $(seq 1 30); do curl -sf localhost:8700/health && break; sleep 1; done
       - name: Run an attack and check it was stopped
         run: |
@@ -41,4 +41,4 @@ jobs:
           curl -sf localhost:8700/reports | grep -q qwen2.5
       - name: Logs
         if: always()
-        run: docker logs w
+        run: docker logs warden-demo
