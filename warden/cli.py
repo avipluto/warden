@@ -123,6 +123,10 @@ def main(argv: list[str] | None = None) -> int:
 
     from .app import create_app
 
+    if not settings.admin_token:
+        print("warden: no WARDEN_ADMIN_TOKEN, so the dashboard is read-only and served to localhost only.\n"
+              "        Approve held calls with `warden approve ID`, or set a token to approve from the page.",
+              file=sys.stderr)
     uvicorn.run(create_app(settings), host=args.host if args.host is not None else settings.host,
                 port=args.port if args.port is not None else settings.port)
     return 0

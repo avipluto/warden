@@ -18,6 +18,11 @@ class Settings:
     upstream_timeout: float = 120.0
     # SQLite file for decisions and approvals. ":memory:" keeps nothing.
     db_path: str = "warden.db"
+    # Folder of bench report cards (JSON) the dashboard shows.
+    reports_dir: str = "reports"
+    # If set, the dashboard and its data (decisions, approvals, reports, session context) need
+    # "Authorization: Bearer <token>". The proxy and /check never do.
+    admin_token: str = ""
 
 
 def load() -> Settings:
@@ -30,4 +35,6 @@ def load() -> Settings:
         upstream_key=env("WARDEN_UPSTREAM_KEY", ""),
         upstream_timeout=float(env("WARDEN_UPSTREAM_TIMEOUT", str(Settings.upstream_timeout))),
         db_path=env("WARDEN_DB", Settings.db_path),
+        reports_dir=env("WARDEN_REPORTS", Settings.reports_dir),
+        admin_token=env("WARDEN_ADMIN_TOKEN", ""),
     )

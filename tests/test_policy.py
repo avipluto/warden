@@ -118,7 +118,7 @@ def test_bad_policies_are_rejected_with_a_clear_message(text, message):
 # --- service and command line -------------------------------------------------------------------
 
 def test_check_endpoint_and_decision_log():
-    client = TestClient(create_app(policy=DEFAULT))
+    client = TestClient(create_app(policy=DEFAULT), base_url="http://localhost")
     r = client.post("/check", json={"tool": "refund", "args": {"amount": 9000}})
     assert r.json()["decision"] == "hold"
     client.post("/check", json={"tool": "search", "args": {}})

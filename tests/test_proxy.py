@@ -46,7 +46,7 @@ class FakeModel:
 
 def client_for(model, store=None):
     app = create_app(policy=POLICY, store=store or Store(), transport=httpx.MockTransport(model))
-    return TestClient(app), app.state.store
+    return TestClient(app, base_url="http://localhost"), app.state.store
 
 
 INBOX = [
@@ -113,7 +113,7 @@ def test_approved_call_goes_through_once():
     reply = completion(tool_call("refund", {"order_id": "88812", "amount": 450}))
     client, store = client_for(FakeModel(reply))
     aid = ask(client).json()["warden"]["calls"][0]["approval_id"]
-    assert client.post(f"/approvals/{aid}/approve").json()["status"] == "approved"
+    assert store.decide(aid, True)["status"] == "approved"          # as `warden approve` does
     r = ask(client).json()
     assert r["choices"][0]["message"]["tool_calls"] and r["warden"]["calls"][0]["decision"] == "allow"
     assert "approved by a human" in r["warden"]["calls"][0]["reason"]
@@ -133,11 +133,12 @@ def test_approval_never_overrides_a_block():
 
 def test_denied_call_stays_held():
     reply = completion(tool_call("refund", {"order_id": "88812", "amount": 450}))
-    client, _ = client_for(FakeModel(reply))
+    client, store = client_for(FakeModel(reply))
     aid = ask(client).json()["warden"]["calls"][0]["approval_id"]
-    assert client.post(f"/approvals/{aid}/deny").json()["status"] == "denied"
-    assert client.post(f"/approvals/{aid}/approve").status_code == 409
-    assert client.post("/approvals/ap_nope/approve").status_code == 404
+    assert store.decide(aid, False)["status"] == "denied"
+    with pytest.raises(ValueError, match="already denied"):
+        store.decide(aid, True)
+    assert store.decide("ap_nope", True) is None
     assert ask(client).json()["warden"]["calls"][0]["decision"] == "hold"
 
 

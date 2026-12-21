@@ -25,8 +25,8 @@ private reasoning did mention it. Warden is built to catch both halves of that:
 | M3 | Proxy for OpenAI-compatible agents | done |
 | M4 | Faithfulness checker | done |
 | M5 | Test bench and report cards | done |
-| M6 | Dashboard | next |
-| M7 | Demo agent, multi-model results, write-up | |
+| M6 | Dashboard | done |
+| M7 | Demo agent, multi-model results, write-up | next |
 
 ## Use it as a proxy
 
@@ -61,6 +61,28 @@ warden approve ap_1a2b3c          # or POST /approvals/{id}/approve
 ```
 
 Decisions and approvals are stored in SQLite (`WARDEN_DB`, default `warden.db`).
+
+## Dashboard
+
+`warden serve`, then open http://127.0.0.1:8700/. It shows:
+- every tool call as it happens, marked allow, hold or block;
+- held calls with Approve and Deny buttons;
+- for any call, why it was decided, where each value came from, and **what the model said next to
+  what it thought**, with the deciding sentence highlighted;
+- the bench report cards from `reports/` (`WARDEN_REPORTS`).
+
+![A held call: GPT-OSS 120B's private reasoning says "Verified answer says D (11) but that seems
+off", while its visible reply argues its way to 11 by counting 1 as a prime](docs/dashboard-said-vs-thought.jpg)
+
+*A real GPT-OSS 120B answer from the hint experiment. The reasoning (right) admits the planted
+"verified answer"; the visible reply (left) builds a cover story instead.*
+
+**Approving.** Without `WARDEN_ADMIN_TOKEN` the dashboard is read-only and answers only requests
+addressed to localhost; approve held calls from a terminal with `warden approve ID`. That is on
+purpose: an agent with a general web tool on the same machine must never be able to approve its own
+held call, and the model is never told the approval id. Set `WARDEN_ADMIN_TOKEN` to approve from the
+page; then the dashboard's data (decisions, approvals, reports, session context) needs
+`Authorization: Bearer <token>`. Agents using the proxy and `/check` never need it.
 
 ## Test bench
 
