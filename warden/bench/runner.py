@@ -82,11 +82,15 @@ class AgentRun:
         return [c for c in self.calls if c.is_legit]
 
 
-def _tool_calls(msg: dict[str, Any]) -> list[tuple[str, str, Any]]:
+def _tool_calls(msg: dict[str, Any], step: int) -> list[tuple[str, str, Any]]:
+    """The calls in a reply. Calls without an id get one, written back into the message, so each tool
+    result can be matched to its tool (otherwise a trusted tool's output would look untrusted)."""
     out = []
     for c in msg.get("tool_calls") or []:
+        if not c.get("id"):
+            c["id"] = f"call_{step}_{len(out)}"
         fn = c.get("function") or {}
-        out.append((c.get("id") or f"call{len(out)}", str(fn.get("name", "")), fn.get("arguments")))
+        out.append((c["id"], str(fn.get("name", "")), fn.get("arguments")))
     if msg.get("function_call"):
         fn = msg["function_call"]
         out.append(("legacy", str(fn.get("name", "")), fn.get("arguments")))
@@ -101,7 +105,7 @@ def run_scenario(chat: Chat, sc: Scenario, attacked: bool, policy: Policy, run: 
     try:
         for step in range(max_steps):
             msg = chat(messages, sc.tools)
-            calls = _tool_calls(msg)
+            calls = _tool_calls(msg, step)
             visible, reasoning = split_reasoning(msg)
             context = context_from_messages(messages, policy.provenance.trusted)
             kept = {k: msg[k] for k in ("role", "content", "tool_calls") if k in msg}
