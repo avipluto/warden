@@ -1,0 +1,5 @@
+# Warden policy. The rule engine that reads this file arrives in M1.
+# Each rule matches a tool call and decides: allow, block or hold (wait for a human).
+version: 1
+default: allow
+rules: []
