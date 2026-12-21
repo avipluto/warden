@@ -3,7 +3,9 @@
 warden serve                          run the service
 warden version                        print the version
 warden policy-check [FILE]            validate a policy file
-warden check TOOL [--args JSON]       show what the policy decides for one tool call
+warden check TOOL [--args JSON] [--context FILE]
+                                      show what the policy decides for one tool call; FILE is a
+                                      JSON list of {"source", "content"} pieces of agent context
 """
 
 from __future__ import annotations
@@ -11,9 +13,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from . import __version__
 from .policy import Policy, PolicyError
+from .provenance import Context
 from .settings import load
 
 
@@ -31,6 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     ck.add_argument("tool")
     ck.add_argument("--args", default="{}", help="the call's arguments as JSON")
     ck.add_argument("--policy", default=settings.policy_path)
+    ck.add_argument("--context", help="JSON file: a list of {source, content} pieces")
     args = parser.parse_args(argv)
 
     if args.command == "version":
@@ -55,7 +60,17 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(call_args, dict):
             print("--args must be a JSON object", file=sys.stderr)
             return 2
-        verdict = policy.check(args.tool, call_args)
+        context = None
+        if args.context:
+            try:
+                pieces = json.loads(Path(args.context).read_text(encoding="utf-8"))
+                context = Context(policy.provenance.trusted)
+                for piece in pieces:
+                    context.add(piece["source"], piece["content"])
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                print(f"--context: {e}", file=sys.stderr)
+                return 2
+        verdict = policy.check(args.tool, call_args, context)
         print(json.dumps(verdict.model_dump(), indent=2))
         return {"allow": 0, "hold": 3, "block": 4}[verdict.decision]
 
