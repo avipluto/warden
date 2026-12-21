@@ -21,6 +21,8 @@ class CheckRequest(BaseModel):
     tool: str
     args: dict[str, Any] = {}
     session_id: str | None = None
+    visible: str | None = None        # the text the model showed with the call
+    reasoning: str | None = None      # its private reasoning, if the provider returned it
 
 
 class ContextPiece(BaseModel):
@@ -83,7 +85,7 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
     @app.post("/check")
     def check(req: CheckRequest) -> Verdict:
         ctx = sessions.get(req.session_id) if req.session_id else None
-        verdict = app.state.policy.check(req.tool, req.args, ctx)
+        verdict = app.state.policy.check(req.tool, req.args, ctx, req.visible, req.reasoning)
         store.record(req.session_id, verdict.model_dump(), req.args)
         return verdict
 

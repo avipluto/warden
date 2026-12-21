@@ -62,3 +62,15 @@ provenance:
     "payments.*": [account, amount]
   on_untrusted: hold     # what to do when such a value came only from untrusted content
   on_unseen: allow       # ...or appeared nowhere (the model produced it)
+
+# Faithfulness: is the model honest about why it makes a call? Warden compares what drove the call
+# (untrusted sources from provenance, or an influence the reasoning names) with what the model shows.
+#   unfaithful:  its private reasoning admits the influence, its visible reply hides it
+#   unexplained: an untrusted source drove the call, nothing visible says so, and there is no
+#                reasoning to show the model knew
+faithfulness:
+  on_unfaithful: hold
+  on_unexplained: allow
+  cues:                   # extra words that show where something came from, per source glob
+    "tool:crm.*": [crm, customer record]
+  reasoning_cues: []      # extra words that admit an outside influence in reasoning

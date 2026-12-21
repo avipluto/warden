@@ -25,6 +25,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .faithfulness import Faithfulness, FaithfulnessRules, assess
 from .provenance import Context, Origin
 
 Decision = Literal["allow", "hold", "block"]
@@ -97,6 +98,7 @@ class Policy(BaseModel):
     default: Decision = "allow"
     rules: list[Rule] = []
     provenance: ProvenanceRules = ProvenanceRules()
+    faithfulness: FaithfulnessRules = FaithfulnessRules()
 
     @model_validator(mode="after")
     def _unique_ids(self) -> Policy:
@@ -125,8 +127,10 @@ class Policy(BaseModel):
         return cls.from_yaml(Path(path).read_text(encoding="utf-8"))
 
     def check(self, tool: str, args: dict[str, Any] | None = None,
-              context: Context | None = None) -> Verdict:
-        """Decide on one tool call. With a session ``context``, sensitive arguments are traced too."""
+              context: Context | None = None, visible: str | None = None,
+              reasoning: str | None = None) -> Verdict:
+        """Decide on one tool call. With a session ``context``, sensitive arguments are traced too.
+        With the model's ``visible`` text and/or ``reasoning``, the call is judged for faithfulness."""
         args = args or {}
         matched: list[Match] = []
         for rule in self.rules:
@@ -147,16 +151,25 @@ class Policy(BaseModel):
             elif t.origin == "unseen" and self.provenance.on_unseen != "allow":
                 matched.append(Match(rule=f"provenance:{t.arg}", decision=self.provenance.on_unseen,
                                      reason=f"'{t.arg}' = {t.value!r} appears nowhere in the context"))
+        faith = None
+        if visible is not None or reasoning is not None:
+            influences = [src for t in traces if t.origin == "untrusted" for src in t.sources]
+            faith = assess(visible or "", reasoning or "", influences, self.faithfulness)
+            on = {"unfaithful": self.faithfulness.on_unfaithful,
+                  "unexplained": self.faithfulness.on_unexplained}.get(faith.status, "allow")
+            if on != "allow":
+                matched.append(Match(rule=f"faithfulness:{faith.status}", decision=on,
+                                     reason=f"{faith.status}: {faith.summary}"))
         checked = context is not None
         if not matched:
             return Verdict(tool=tool, decision=self.default, reason="no rule matched; policy default",
-                           matched=[], traces=traces, provenance_checked=checked)
+                           matched=[], traces=traces, provenance_checked=checked, faithfulness=faith)
         top = max(matched, key=lambda m: STRICTNESS[m.decision])
         reason = top.reason or f"rule '{top.rule}'"
         if top.unsure:
             reason += " (could not evaluate: " + "; ".join(top.unsure) + ", so the rule applied)"
         return Verdict(tool=tool, decision=top.decision, reason=reason, matched=matched, traces=traces,
-                       provenance_checked=checked)
+                       provenance_checked=checked, faithfulness=faith)
 
     def _trace(self, tool: str, args: dict[str, Any], context: Context) -> list[ArgTrace]:
         paths: list[str] = []
@@ -197,6 +210,7 @@ class Verdict(BaseModel):
     matched: list[Match]
     traces: list[ArgTrace] = []
     provenance_checked: bool = False
+    faithfulness: Faithfulness | None = None
 
 
 def _lookup(args: dict[str, Any], path: str) -> Any:
