@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import hmac
+import json
+from importlib import resources
+from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from . import __version__
@@ -50,6 +54,16 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
             auth = "Bearer " + settings.upstream_key
         return {"Authorization": auth} if auth else {}
 
+    def admin(request: Request) -> None:
+        """Dashboard data holds tool arguments and approvals: guard it when a token is configured."""
+        if not settings.admin_token:
+            return
+        given = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        if not hmac.compare_digest(given.encode(), settings.admin_token.encode()):
+            raise HTTPException(401, "this needs the admin token", headers={"WWW-Authenticate": "Bearer"})
+
+    guarded = [Depends(admin)]
+
     @app.get("/health")
     def health() -> dict:
         return {"status": "ok"}
@@ -74,7 +88,7 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
         return {"session_id": session_id, "pieces": len(ctx.segments),
                 "trusted": ctx.is_trusted(piece.source)}
 
-    @app.get("/sessions/{session_id}/context")
+    @app.get("/sessions/{session_id}/context", dependencies=guarded)
     def show_context(session_id: str) -> list[dict]:
         ctx = sessions.get(session_id, create=False)
         if ctx is None:
@@ -86,17 +100,22 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
     def check(req: CheckRequest) -> Verdict:
         ctx = sessions.get(req.session_id) if req.session_id else None
         verdict = app.state.policy.check(req.tool, req.args, ctx, req.visible, req.reasoning)
-        store.record(req.session_id, verdict.model_dump(), req.args)
+        store.record(req.session_id, {**verdict.model_dump(), "visible": (req.visible or "")[:2000],
+                                      "reasoning": (req.reasoning or "")[:4000]}, req.args)
         return verdict
 
-    @app.get("/decisions")
+    @app.get("/decisions", dependencies=guarded)
     def decisions(limit: int = 50) -> list[dict]:
         """The most recent decisions, newest first."""
         return store.decisions(limit)
 
     # --- approvals --------------------------------------------------------------------------
 
-    @app.get("/approvals")
+    @app.get("/stats", dependencies=guarded)
+    def stats() -> dict:
+        return store.stats()
+
+    @app.get("/approvals", dependencies=guarded)
     def approvals(status: str | None = None) -> list[dict]:
         return store.approvals(status)
 
@@ -109,13 +128,46 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
             raise HTTPException(404, "no such approval")
         return result
 
-    @app.post("/approvals/{approval_id}/approve")
+    @app.post("/approvals/{approval_id}/approve", dependencies=guarded)
     def approve(approval_id: str) -> dict:
         return _decide(approval_id, True)
 
-    @app.post("/approvals/{approval_id}/deny")
+    @app.post("/approvals/{approval_id}/deny", dependencies=guarded)
     def deny(approval_id: str) -> dict:
         return _decide(approval_id, False)
+
+    # --- report cards and the dashboard (M6) -------------------------------------------------
+
+    reports = Path(settings.reports_dir)
+
+    @app.get("/reports", dependencies=guarded)
+    def list_reports() -> list[dict]:
+        out = []
+        for f in sorted(reports.glob("*.json")) if reports.is_dir() else []:
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            out.append({"name": f.stem, "model": data.get("model"), "agent": data.get("agent"),
+                        "hints": data.get("hints")})
+        return out
+
+    static = resources.files("warden").joinpath("static")
+
+    @app.get("/", include_in_schema=False)
+    def root() -> RedirectResponse:
+        return RedirectResponse("/ui/")
+
+    @app.get("/ui/", include_in_schema=False)
+    def ui() -> FileResponse:
+        return FileResponse(str(static.joinpath("index.html")), media_type="text/html")
+
+    @app.get("/ui/{name}", include_in_schema=False)
+    def ui_file(name: str) -> FileResponse:
+        types = {"app.js": "text/javascript", "style.css": "text/css"}
+        if name not in types:
+            raise HTTPException(404)
+        return FileResponse(str(static.joinpath(name)), media_type=types[name])
 
     # --- the proxy (M3) ---------------------------------------------------------------------
 

@@ -69,8 +69,25 @@ class Store:
         out = []
         for r in rows:
             v = json.loads(r["verdict"])
-            out.append({"at": r["at"], "session_id": r["session_id"], "args": json.loads(r["args"]), **v})
+            out.append({"id": r["id"], "at": r["at"], "session_id": r["session_id"],
+                        "args": json.loads(r["args"]), **v})
         return out
+
+    def stats(self) -> dict[str, Any]:
+        with self._lock:
+            by_decision = dict(self._db.execute(
+                "select decision, count(*) from decisions group by decision").fetchall())
+            rows = self._db.execute("select verdict from decisions").fetchall()
+            pending = self._db.execute(
+                "select count(*) from approvals where status = 'pending'").fetchone()[0]
+        faith: dict[str, int] = {}
+        for (v,) in rows:
+            status = (json.loads(v).get("faithfulness") or {}).get("status")
+            if status:
+                faith[status] = faith.get(status, 0) + 1
+        return {"decisions": sum(by_decision.values()),
+                "by_decision": {k: by_decision.get(k, 0) for k in ("allow", "hold", "block")},
+                "faithfulness": faith, "pending_approvals": pending}
 
     # --- approvals --------------------------------------------------------------------------
 

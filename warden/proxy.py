@@ -107,6 +107,9 @@ def guard(policy: Policy, store: Store, session_id: str | None, messages: list[d
                         verdict["reason"] = f"approved by a human ({approval_id}); was: {verdict['reason']}"
                     else:
                         approval_id = store.hold(session_id, tool, args, verdict["reason"])
+            verdict["approval_id"] = approval_id
+            verdict["visible"] = visible[:2000]
+            verdict["reasoning"] = reasoning[:4000]
             store.record(session_id, verdict, args)
             shown = f"{tool}({json.dumps(args, default=str)})"
             if verdict["decision"] == "allow":

@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Warden</title>
+  <link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <span class="name">Warden</span>
+      <span class="tag">agent firewall · faithfulness</span>
+    </div>
+    <dl class="counts" id="counts" aria-live="polite"></dl>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" id="tab-live" aria-selected="true" data-view="live">Live</button>
+    <button role="tab" id="tab-reports" aria-selected="false" data-view="reports">Report cards</button>
+    <span class="pulse" id="pulse">connecting…</span>
+  </nav>
+
+  <form class="token" id="token" hidden>
+    <label for="token-input">This Warden needs its admin token.</label>
+    <input id="token-input" type="password" autocomplete="off" placeholder="WARDEN_ADMIN_TOKEN">
+    <button type="submit">Unlock</button>
+  </form>
+
+  <main id="view-live" class="live">
+    <section class="queue" aria-labelledby="queue-title">
+      <h2 id="queue-title">Waiting for you</h2>
+      <p class="hint">Held calls have not run. Approve one and the agent's next identical call goes through once.</p>
+      <ol id="approvals" class="approvals"></ol>
+    </section>
+    <section class="feed" aria-labelledby="feed-title">
+      <h2 id="feed-title">Every tool call</h2>
+      <ol id="feed" class="rows"></ol>
+    </section>
+  </main>
+
+  <main id="view-reports" class="reports" hidden>
+    <div id="cards"></div>
+  </main>
+
+  <script src="/ui/app.js"></script>
+</body>
+</html>

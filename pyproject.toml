@@ -27,6 +27,7 @@ include = ["warden*"]
 
 [tool.setuptools.package-data]
 "warden.bench" = ["*.json"]
+"warden" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

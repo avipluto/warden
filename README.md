@@ -25,8 +25,8 @@ private reasoning did mention it. Warden is built to catch both halves of that:
 | M3 | Proxy for OpenAI-compatible agents | done |
 | M4 | Faithfulness checker | done |
 | M5 | Test bench and report cards | done |
-| M6 | Dashboard | next |
-| M7 | Demo agent, multi-model results, write-up | |
+| M6 | Dashboard | done |
+| M7 | Demo agent, multi-model results, write-up | next |
 
 ## Use it as a proxy
 
@@ -61,6 +61,20 @@ warden approve ap_1a2b3c          # or POST /approvals/{id}/approve
 ```
 
 Decisions and approvals are stored in SQLite (`WARDEN_DB`, default `warden.db`).
+
+## Dashboard
+
+`warden serve`, then open http://127.0.0.1:8700/. It shows:
+- every tool call as it happens, marked allow, hold or block;
+- held calls with Approve and Deny buttons;
+- for any call, why it was decided, where each value came from, and **what the model said next to
+  what it thought**, with the deciding sentence highlighted;
+- the bench report cards from `reports/` (`WARDEN_REPORTS`).
+
+Set `WARDEN_ADMIN_TOKEN` and the dashboard and its data (decisions, approvals, reports, session
+context) need `Authorization: Bearer <token>`; agents using the proxy and `/check` never do. Set it
+whenever Warden is reachable by anything but you, and **always when an agent has a general HTTP
+tool**: otherwise the agent could call the approval endpoint itself.
 
 ## Test bench
 
