@@ -6,6 +6,8 @@ warden policy-check [FILE]            validate a policy file
 warden check TOOL [--args JSON] [--context FILE]
                                       show what the policy decides for one tool call; FILE is a
                                       JSON list of {"source", "content"} pieces of agent context
+warden approvals [--all]              list held calls waiting for a human (WARDEN_DB)
+warden approve ID / warden deny ID    decide one
 """
 
 from __future__ import annotations
@@ -36,7 +38,34 @@ def main(argv: list[str] | None = None) -> int:
     ck.add_argument("--args", default="{}", help="the call's arguments as JSON")
     ck.add_argument("--policy", default=settings.policy_path)
     ck.add_argument("--context", help="JSON file: a list of {source, content} pieces")
+    ap = sub.add_parser("approvals", help="list held calls")
+    ap.add_argument("--all", action="store_true", help="include decided ones")
+    for name in ("approve", "deny"):
+        sub.add_parser(name, help=f"{name} a held call").add_argument("id")
     args = parser.parse_args(argv)
+
+    if args.command in ("approvals", "approve", "deny"):
+        from .store import Store
+
+        store = Store(settings.db_path)
+        if args.command == "approvals":
+            rows = store.approvals(None if args.all else "pending")
+            for a in rows:
+                print(f"{a['id']}  {a['status']:8}  {a['tool']}({json.dumps(a['args'])})\n"
+                      f"    {a['reason']}")
+            if not rows:
+                print("nothing waiting" if not args.all else "no approvals yet")
+            return 0
+        try:
+            result = store.decide(args.id, args.command == "approve")
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return 2
+        if result is None:
+            print(f"no approval {args.id}", file=sys.stderr)
+            return 2
+        print(f"{result['id']} {result['status']}")
+        return 0
 
     if args.command == "version":
         print(__version__)

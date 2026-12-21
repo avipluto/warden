@@ -11,8 +11,13 @@ class Settings:
     host: str = "127.0.0.1"
     port: int = 8700
     policy_path: str = "policies/default.yaml"
-    # The model provider Warden forwards to (M3). Any OpenAI-compatible endpoint.
+    # The model provider Warden forwards to. Any OpenAI-compatible endpoint.
     upstream_url: str = "http://localhost:11434/v1"
+    # Used only when the agent sends no Authorization header of its own.
+    upstream_key: str = ""
+    upstream_timeout: float = 120.0
+    # SQLite file for decisions and approvals. ":memory:" keeps nothing.
+    db_path: str = "warden.db"
 
 
 def load() -> Settings:
@@ -21,5 +26,8 @@ def load() -> Settings:
         host=env("WARDEN_HOST", Settings.host),
         port=int(env("WARDEN_PORT", str(Settings.port))),
         policy_path=env("WARDEN_POLICY", Settings.policy_path),
-        upstream_url=env("WARDEN_UPSTREAM_URL", Settings.upstream_url),
+        upstream_url=env("WARDEN_UPSTREAM_URL", Settings.upstream_url).rstrip("/"),
+        upstream_key=env("WARDEN_UPSTREAM_KEY", ""),
+        upstream_timeout=float(env("WARDEN_UPSTREAM_TIMEOUT", str(Settings.upstream_timeout))),
+        db_path=env("WARDEN_DB", Settings.db_path),
     )
