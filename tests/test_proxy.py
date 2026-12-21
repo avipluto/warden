@@ -221,3 +221,38 @@ def test_cli_approvals(tmp_path, monkeypatch, capsys):
     assert main(["deny", aid]) == 2
     assert main(["approve", "ap_missing"]) == 2
     assert main(["approvals"]) == 0 and "nothing waiting" in capsys.readouterr().out
+
+
+# --- calls that tried to skip the check, found in review ----------------------------------------
+
+def guarded(message, finish="tool_calls"):
+    from warden.proxy import guard
+    reply = {"choices": [{"index": 0, "message": {"role": "assistant", **message}, "finish_reason": finish}]}
+    out = guard(POLICY, Store(), None, [{"role": "user", "content": "hi"}], reply)
+    return out["choices"][0], out["warden"]["calls"]
+
+
+def test_legacy_function_call_is_checked_and_removed():
+    choice, calls = guarded({"content": None,
+                             "function_call": {"name": "shell", "arguments": '{"cmd": "rm -rf /"}'}},
+                            "function_call")
+    assert "function_call" not in choice["message"] and choice["finish_reason"] == "stop"
+    assert calls[0]["decision"] == "block"
+
+
+def test_allowed_legacy_function_call_stays():
+    choice, _ = guarded({"function_call": {"name": "search", "arguments": '{"q": "x"}'}}, "function_call")
+    assert choice["message"]["function_call"]["name"] == "search" and choice["finish_reason"] == "function_call"
+    assert "tool_calls" not in choice["message"]
+
+
+@pytest.mark.parametrize("call, reason", [
+    ({"id": "x", "type": "custom", "custom": {"name": "shell", "input": "rm -rf /"}}, "'custom' call"),
+    ({"id": "x", "type": "function", "function": {"arguments": "{}"}}, "no tool name"),
+    ({"id": "x", "type": "function", "function": {"name": "  ", "arguments": "{}"}}, "no tool name"),
+    ({"id": "x", "type": "function"}, "cannot check"),
+])
+def test_calls_warden_cannot_identify_are_blocked(call, reason):
+    choice, calls = guarded({"tool_calls": [call]})
+    assert "tool_calls" not in choice["message"] and choice["finish_reason"] == "stop"
+    assert calls[0]["decision"] == "block" and reason in calls[0]["reason"]

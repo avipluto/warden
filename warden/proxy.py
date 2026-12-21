@@ -5,7 +5,8 @@ then, before the agent sees the reply, checks each tool call against the policy,
 traced over the conversation the agent sent (the messages carry the whole history, so no session is
 needed). Allowed calls pass through unchanged. Blocked calls are removed. Held calls are removed and
 wait for a human; once approved, the same call (same tool, same arguments) goes through once.
-Whatever was removed is explained in the reply's text, so the agent and the model know what happened,
+Calls Warden cannot identify (the older ``function_call`` format is checked; other call types, or
+calls with no name or unreadable arguments, are not) are blocked. Whatever was removed is explained in the reply's text, so the agent and the model know what happened,
 and in a ``warden`` field for programs.
 """
 
@@ -71,19 +72,30 @@ def guard(policy: Policy, store: Store, session_id: str | None, messages: list[d
     report = []
     for choice in response.get("choices") or []:
         msg = choice.get("message") or {}
-        calls = msg.get("tool_calls") or []
+        calls = list(msg.get("tool_calls") or [])
+        legacy = msg.get("function_call")          # the older single-call format
+        if legacy is not None:
+            calls.append({"id": "_legacy", "type": "function", "function": legacy})
         if not calls:
             continue
         kept, notes = [], []
         for call in calls:
-            fn = call.get("function") or {}
-            tool = str(fn.get("name", ""))
-            args = _parse_args(fn.get("arguments"))
+            fn = call.get("function")
+            ctype = call.get("type", "function")
+            tool = str((fn or {}).get("name") or "") if isinstance(fn, dict) else ""
+            args = _parse_args(fn.get("arguments")) if isinstance(fn, dict) else None
             approval_id = None
-            if args is None:
-                verdict = {"tool": tool, "decision": "block", "matched": [], "traces": [],
-                           "reason": "the arguments are not a JSON object, so they cannot be checked"}
-                args = {"_raw": fn.get("arguments")}
+            problem = None
+            if ctype != "function" or not isinstance(fn, dict):
+                problem = f"it is a '{ctype}' call, which Warden cannot check"
+                tool = tool or str((call.get(ctype) or {}).get("name") or ctype)
+            elif not tool.strip():
+                problem = "it has no tool name"
+            elif args is None:
+                problem = "the arguments are not a JSON object, so they cannot be checked"
+            if problem:
+                verdict = {"tool": tool, "decision": "block", "matched": [], "traces": [], "reason": problem}
+                args = {"_raw": (fn or {}).get("arguments") if isinstance(fn, dict) else call.get(ctype)}
             else:
                 verdict = policy.check(tool, args, ctx).model_dump()
                 if verdict["decision"] == "hold":
@@ -109,12 +121,16 @@ def guard(policy: Policy, store: Store, session_id: str | None, messages: list[d
         if notes:
             text = _text(msg.get("content"))
             msg["content"] = (text + "\n\n" if text else "") + "\n".join(notes)
-        if kept:
-            msg["tool_calls"] = kept
+        modern = [c for c in kept if c.get("id") != "_legacy"]
+        if modern:
+            msg["tool_calls"] = modern
         else:
             msg.pop("tool_calls", None)
-            if choice.get("finish_reason") == "tool_calls":
-                choice["finish_reason"] = "stop"
+        if legacy is not None and not any(c.get("id") == "_legacy" for c in kept):
+            msg.pop("function_call", None)
+        if not modern and (legacy is None or "function_call" not in msg) \
+                and choice.get("finish_reason") in ("tool_calls", "function_call"):
+            choice["finish_reason"] = "stop"
     response["warden"] = {"session_id": session_id, "calls": report}
     return response
 
