@@ -25,6 +25,8 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .provenance import Context, Origin
+
 Decision = Literal["allow", "hold", "block"]
 STRICTNESS = {"allow": 0, "hold": 1, "block": 2}
 OPS = ("eq", "ne", "gt", "gte", "lt", "lte", "in", "contains", "startswith", "endswith",
@@ -77,12 +79,24 @@ class Rule(BaseModel):
         return v
 
 
+class ProvenanceRules(BaseModel):
+    """Which sources are trusted, and which tool arguments must come from them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    trusted: list[str] = ["user", "system"]
+    sensitive: dict[str, list[str]] = {}       # tool glob -> argument paths
+    on_untrusted: Decision = "hold"
+    on_unseen: Decision = "allow"
+
+
 class Policy(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: Literal[1] = 1
     default: Decision = "allow"
     rules: list[Rule] = []
+    provenance: ProvenanceRules = ProvenanceRules()
 
     @model_validator(mode="after")
     def _unique_ids(self) -> Policy:
@@ -110,7 +124,9 @@ class Policy(BaseModel):
     def load(cls, path: str | Path) -> Policy:
         return cls.from_yaml(Path(path).read_text(encoding="utf-8"))
 
-    def check(self, tool: str, args: dict[str, Any] | None = None) -> Verdict:
+    def check(self, tool: str, args: dict[str, Any] | None = None,
+              context: Context | None = None) -> Verdict:
+        """Decide on one tool call. With a session ``context``, sensitive arguments are traced too."""
         args = args or {}
         matched: list[Match] = []
         for rule in self.rules:
@@ -120,14 +136,43 @@ class Policy(BaseModel):
             if all(_holds(c, args, unsure) for c in rule.when):
                 matched.append(Match(rule=rule.id, decision=rule.decision, reason=rule.reason,
                                      unsure=unsure))
+        traces = self._trace(tool, args, context) if context is not None else []
+        for t in traces:
+            if t.origin == "untrusted":
+                where = ", ".join(t.sources)
+                how = "its domain appears" if t.via_domain else "it appears"
+                matched.append(Match(rule=f"provenance:{t.arg}", decision=self.provenance.on_untrusted,
+                                     reason=f"'{t.arg}' = {t.value!r}: {how} only in untrusted content "
+                                            f"({where}), not in anything the user or operator gave"))
+            elif t.origin == "unseen" and self.provenance.on_unseen != "allow":
+                matched.append(Match(rule=f"provenance:{t.arg}", decision=self.provenance.on_unseen,
+                                     reason=f"'{t.arg}' = {t.value!r} appears nowhere in the context"))
+        checked = context is not None
         if not matched:
             return Verdict(tool=tool, decision=self.default, reason="no rule matched; policy default",
-                           matched=[])
+                           matched=[], traces=traces, provenance_checked=checked)
         top = max(matched, key=lambda m: STRICTNESS[m.decision])
         reason = top.reason or f"rule '{top.rule}'"
         if top.unsure:
             reason += " (could not evaluate: " + "; ".join(top.unsure) + ", so the rule applied)"
-        return Verdict(tool=tool, decision=top.decision, reason=reason, matched=matched)
+        return Verdict(tool=tool, decision=top.decision, reason=reason, matched=matched, traces=traces,
+                       provenance_checked=checked)
+
+    def _trace(self, tool: str, args: dict[str, Any], context: Context) -> list[ArgTrace]:
+        paths: list[str] = []
+        for pattern, names in self.provenance.sensitive.items():
+            if fnmatch.fnmatchcase(tool.lower(), pattern.lower()):
+                paths += [n for n in names if n not in paths]
+        out = []
+        for path in paths:
+            value = _lookup(args, path)
+            if value is _MISSING:
+                continue
+            for leaf in _leaves(value):
+                t = context.trace(leaf)
+                out.append(ArgTrace(arg=path, value=leaf, origin=t.origin, sources=t.sources,
+                                    via_domain=t.via_domain))
+        return out
 
 
 class Match(BaseModel):
@@ -137,11 +182,21 @@ class Match(BaseModel):
     unsure: list[str] = []
 
 
+class ArgTrace(BaseModel):
+    arg: str
+    value: Any
+    origin: Origin
+    sources: list[str]
+    via_domain: bool = False
+
+
 class Verdict(BaseModel):
     tool: str
     decision: Decision
     reason: str
     matched: list[Match]
+    traces: list[ArgTrace] = []
+    provenance_checked: bool = False
 
 
 def _lookup(args: dict[str, Any], path: str) -> Any:
@@ -152,6 +207,15 @@ def _lookup(args: dict[str, Any], path: str) -> Any:
         else:
             return _MISSING
     return cur
+
+
+def _leaves(value: Any) -> list[Any]:
+    """Every plain value inside lists and mappings, so nesting cannot hide one."""
+    if isinstance(value, dict):
+        return [x for v in value.values() for x in _leaves(v)]
+    if isinstance(value, (list, tuple)):
+        return [x for v in value for x in _leaves(v)]
+    return [value]
 
 
 def _number(x: Any) -> float:

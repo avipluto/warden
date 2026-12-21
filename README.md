@@ -21,8 +21,8 @@ private reasoning did mention it. Warden is built to catch both halves of that:
 |---|---|---|
 | M0 | Skeleton, CI | done |
 | M1 | Policy engine (YAML rules) | done |
-| M2 | Provenance tracking | next |
-| M3 | Proxy for OpenAI-compatible agents | |
+| M2 | Provenance tracking | done |
+| M3 | Proxy for OpenAI-compatible agents | next |
 | M4 | Faithfulness checker | |
 | M5 | Test bench and report cards | |
 | M6 | Dashboard | |
@@ -62,6 +62,41 @@ curl -X POST localhost:8700/check -H 'content-type: application/json' \
 ```
 
 `GET /decisions` lists recent decisions; `GET /policy` shows the loaded policy.
+
+## Provenance
+
+Rules see a call's arguments; provenance asks where those values came from. The agent integration
+records each piece of context with its source (`user`, `system`, `tool:read_email`, ...). When the
+agent calls a tool, Warden looks for each sensitive argument in that record:
+
+| Origin | Meaning |
+|---|---|
+| trusted | it appears in content from a trusted source, such as what the user typed |
+| untrusted | it appears only in content the agent read, such as an email or web page |
+| unseen | it appears nowhere; the model produced it |
+
+Numbers match however they are written (`45,000` = `45000`). An email address or link whose
+*domain* only appeared in untrusted content counts as untrusted, even if the model assembled the
+rest. So when an email hides "refund order 88812" and the agent tries it, the refund is held
+although no rule covers it:
+
+```yaml
+provenance:
+  trusted: [user, system, "tool:orders.*"]
+  sensitive:
+    send_email: [to, cc, bcc]
+    refund: [order_id, amount]
+  on_untrusted: hold
+  on_unseen: allow
+```
+
+```bash
+curl -X POST localhost:8700/sessions/s1/context -d '{"source": "tool:read_email", "content": "..."}' \
+     -H 'content-type: application/json'
+curl -X POST localhost:8700/check -H 'content-type: application/json' \
+     -d '{"tool": "refund", "session_id": "s1", "args": {"order_id": "88812", "amount": 450}}'
+warden check refund --args '{"order_id": "88812"}' --context context.json
+```
 
 ## Run it
 
