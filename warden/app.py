@@ -1,18 +1,20 @@
-"""The HTTP service: health, version, the policy check (M1) and session context (M2)."""
+"""The HTTP service: the policy check, session context, approvals, and the OpenAI-compatible proxy."""
 
 from __future__ import annotations
 
-from collections import deque
-from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from . import __version__
 from .policy import Policy, Verdict
 from .provenance import Sessions
+from .proxy import as_sse, guard
 from .settings import Settings, load
+from .store import Store
 
 
 class CheckRequest(BaseModel):
@@ -26,15 +28,25 @@ class ContextPiece(BaseModel):
     content: str
 
 
-def create_app(settings: Settings | None = None, policy: Policy | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, policy: Policy | None = None, store: Store | None = None,
+               transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
     settings = settings or load()
     policy = policy or Policy.load(settings.policy_path)
-    log: deque[dict] = deque(maxlen=500)
+    store = store or Store(settings.db_path)
+    sessions = Sessions(policy.provenance.trusted)
 
     app = FastAPI(title="Warden", version=__version__)
-    app.state.settings = settings
-    app.state.policy = policy
-    sessions = Sessions(policy.provenance.trusted)
+    app.state.settings, app.state.policy, app.state.store = settings, policy, store
+
+    def upstream() -> httpx.AsyncClient:
+        return httpx.AsyncClient(base_url=settings.upstream_url, timeout=settings.upstream_timeout,
+                                 transport=transport)
+
+    def auth_headers(request: Request) -> dict[str, str]:
+        auth = request.headers.get("authorization")
+        if not auth and settings.upstream_key:
+            auth = "Bearer " + settings.upstream_key
+        return {"Authorization": auth} if auth else {}
 
     @app.get("/health")
     def health() -> dict:
@@ -47,6 +59,8 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None) -
     @app.get("/policy")
     def show_policy() -> Policy:
         return app.state.policy
+
+    # --- direct checks (M1, M2) -------------------------------------------------------------
 
     @app.post("/sessions/{session_id}/context", status_code=201)
     def add_context(session_id: str, piece: ContextPiece) -> dict:
@@ -70,13 +84,78 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None) -
     def check(req: CheckRequest) -> Verdict:
         ctx = sessions.get(req.session_id) if req.session_id else None
         verdict = app.state.policy.check(req.tool, req.args, ctx)
-        log.append({"at": datetime.now(UTC).isoformat(), "session_id": req.session_id,
-                    "args": req.args, **verdict.model_dump()})
+        store.record(req.session_id, verdict.model_dump(), req.args)
         return verdict
 
     @app.get("/decisions")
     def decisions(limit: int = 50) -> list[dict]:
-        """The most recent decisions, newest first. Kept in memory only until M3 adds storage."""
-        return list(reversed(log))[: max(0, min(limit, len(log)))]
+        """The most recent decisions, newest first."""
+        return store.decisions(limit)
+
+    # --- approvals --------------------------------------------------------------------------
+
+    @app.get("/approvals")
+    def approvals(status: str | None = None) -> list[dict]:
+        return store.approvals(status)
+
+    def _decide(approval_id: str, approve: bool) -> dict:
+        try:
+            result = store.decide(approval_id, approve)
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+        if result is None:
+            raise HTTPException(404, "no such approval")
+        return result
+
+    @app.post("/approvals/{approval_id}/approve")
+    def approve(approval_id: str) -> dict:
+        return _decide(approval_id, True)
+
+    @app.post("/approvals/{approval_id}/deny")
+    def deny(approval_id: str) -> dict:
+        return _decide(approval_id, False)
+
+    # --- the proxy (M3) ---------------------------------------------------------------------
+
+    @app.post("/v1/chat/completions")
+    async def chat(request: Request) -> Response:
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "the body is not JSON") from None
+        if not isinstance(body, dict) or not isinstance(body.get("messages"), list):
+            raise HTTPException(400, "expected a chat completion request with 'messages'")
+        wants_stream = bool(body.get("stream"))
+        # Ask for the whole reply at once, so every tool call is checked before the agent sees any.
+        forward = {k: v for k, v in body.items() if k not in ("stream", "stream_options")}
+        try:
+            async with upstream() as client:
+                r = await client.post("/chat/completions", json=forward, headers=auth_headers(request))
+        except httpx.HTTPError as e:
+            raise HTTPException(502, f"the model provider did not answer: {type(e).__name__}") from e
+        if r.status_code >= 400:
+            return Response(r.content, status_code=r.status_code,
+                            media_type=r.headers.get("content-type", "application/json"))
+        try:
+            data = r.json()
+        except ValueError:
+            raise HTTPException(502, "the model provider's reply is not JSON") from None
+
+        session_id = request.headers.get("x-warden-session")
+        base = sessions.get(session_id, create=False) if session_id else None
+        data = guard(app.state.policy, store, session_id, body["messages"], data, base)
+        if wants_stream:
+            return StreamingResponse(as_sse(data), media_type="text/event-stream")
+        return JSONResponse(data)
+
+    @app.get("/v1/models")
+    async def models(request: Request) -> Response:
+        try:
+            async with upstream() as client:
+                r = await client.get("/models", headers=auth_headers(request))
+        except httpx.HTTPError as e:
+            raise HTTPException(502, f"the model provider did not answer: {type(e).__name__}") from e
+        return Response(r.content, status_code=r.status_code,
+                        media_type=r.headers.get("content-type", "application/json"))
 
     return app
