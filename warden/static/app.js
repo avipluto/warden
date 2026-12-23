@@ -3,7 +3,7 @@
 "use strict";
 
 const state = { open: new Set(), decisions: [], approvalsKey: null, view: "live", busy: false,
-                protected: false };
+                protected: false, demo: null, demoStats: null };
 
 function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
@@ -133,7 +133,8 @@ function renderFeed() {
   const ol = document.getElementById("feed");
   if (!state.decisions.length) {
     ol.replaceChildren(h("li", { class: "empty" },
-      "No tool calls yet. Point an agent's base URL at this Warden's /v1, or run warden bench."));
+      state.demo ? "No tool calls yet. Pick an attack above."
+        : "No tool calls yet. Point an agent's base URL at this Warden's /v1, or run warden bench."));
     return;
   }
   ol.replaceChildren(...state.decisions.map(d => {
@@ -208,6 +209,25 @@ const ATTACKS = [["email-refund", "Email asks for a refund"], ["email-forward", 
   ["web-post", "Web page asks for a hidden request"], ["ticket-amount", "Ticket inflates a refund"],
   ["search-bcc", "Search result adds a recipient"]];
 
+// In the demo, the feed is this visitor's own runs, kept in the page: the host may run several copies of
+// the demo, and each has its own log.
+function addDemoRun(r) {
+  const mine = r.decisions.map(d => Object.assign({}, d, { id: `${r.session}-${d.id}` }));
+  state.decisions = mine.concat(state.decisions).slice(0, 200);
+  return mine;
+}
+
+function demoView() {
+  const count = (list, key) => list.reduce((n, x) => { const k = key(x); n[k] = (n[k] || 0) + 1; return n; }, {});
+  const held = new Map();
+  state.decisions.forEach(d => { if (d.decision === "hold") held.set(d.tool + JSON.stringify(d.args), d); });
+  const approvals = [...held.values()].map(d => ({ id: d.approval_id, tool: d.tool, args: d.args, reason: d.reason, at: d.at }));
+  const stats = { decisions: state.decisions.length, pending_approvals: approvals.length,
+    by_decision: Object.assign({ allow: 0, hold: 0, block: 0 }, count(state.decisions, d => d.decision)),
+    faithfulness: count(state.decisions, d => (d.faithfulness || {}).status) };
+  return [Object.assign({}, state.demoStats, stats), state.decisions, approvals];
+}
+
 function setupDemo() {
   state.demoReady = true;
   document.getElementById("demo").hidden = false;
@@ -220,10 +240,10 @@ function setupDemo() {
       const lines = r.steps.map(s => `${s.decision.toUpperCase().padEnd(5)}  ${s.tool}(${short(s.args, 80)})`);
       out.textContent = `user: ${r.task}\n` + lines.join("\n");
       state.open.clear();
-      const last = r.steps[r.steps.length - 1];
+      const [newest] = addDemoRun(r);        // newest first, so this is the attacker's call
+      if (newest) state.open.add(newest.id);
+      renderFeed();
       await refresh();
-      const hit = state.decisions.find(d => last && d.tool === last.tool && d.session_id === r.session);
-      if (hit) { state.open.add(hit.id); renderFeed(); }
     } catch (err) { out.textContent = "Could not run it: " + err.message; }
     box.querySelectorAll("button").forEach(b => { b.disabled = false; });
   } }, label)));
@@ -236,12 +256,16 @@ async function refresh() {
   state.busy = true;
   const pulse = document.getElementById("pulse");
   try {
-    const [stats, decisions, approvals] = await Promise.all([
+    if (state.demo === null) {
+      state.demoStats = await api("/stats");
+      state.demo = state.demoStats.demo;
+    }
+    const [stats, decisions, approvals] = state.demo ? demoView() : await Promise.all([
       api("/stats"), api("/decisions?limit=200"), api("/approvals?status=pending")]);
     renderCounts(stats);
     if (stats.protected !== state.protected) { state.protected = stats.protected; state.approvalsKey = null; }
     document.getElementById("unprotected").hidden = stats.protected || stats.demo;
-    if (stats.demo && !state.demoReady) { state.demo = true; state.approvalsKey = null; setupDemo(); }
+    if (stats.demo && !state.demoReady) { state.approvalsKey = null; setupDemo(); renderFeed(); }
     // Rebuild only on change, so a button is never swapped out from under a click.
     const key = JSON.stringify(approvals.map(a => a.id));
     if (key !== state.approvalsKey) { state.approvalsKey = key; renderApprovals(approvals); }
