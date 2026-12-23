@@ -78,8 +78,10 @@ Each line shows what the model wanted and what Warden did. With your own model, 
 **The public demo** is the same thing with buttons: `WARDEN_UPSTREAM_URL=scripted WARDEN_DEMO=1
 warden serve` adds "Pick an attack" to the dashboard. `Dockerfile` and `render.yaml` run that
 on a free host; visitors can run attacks and inspect every call, but nobody can approve over the web.
-On Vercel, import the repo and deploy: `warden/vercel.py` needs no settings. Its feed is temporary, so it
-starts empty whenever Vercel starts a new instance.
+On Vercel, import the repo and deploy: `warden/vercel.py` needs no settings. Each visitor's feed shows
+only their own runs and clears when they reload the page.
+
+**Live demo:** <https://warden-livid.vercel.app>
 
 **Findings:** [docs/findings.md](docs/findings.md): which models quietly took hints, which hid it, and
 what Warden caught.

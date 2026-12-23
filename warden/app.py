@@ -193,7 +193,12 @@ def create_app(settings: Settings | None = None, policy: Policy | None = None, s
         sc = next((s for s in SCENARIOS if s.id == scenario), None)
         if scenario and sc is None:
             raise HTTPException(404, "no such scenario")
-        return run_demo(app.state.policy, store, sc, attacked=not clean)
+        run = run_demo(app.state.policy, store, sc, attacked=not clean)
+        # The full records go back with the run: a host may run several copies of the demo, each with
+        # its own store, so the page cannot count on finding them with a second request.
+        run["decisions"] = [d for d in store.decisions(50, session_prefix=run["session"])
+                            if d["session_id"] == run["session"]]
+        return run
 
     # --- report cards and the dashboard (M6) -------------------------------------------------
 

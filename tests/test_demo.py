@@ -49,6 +49,10 @@ def test_demo_run_endpoint():
     c = demo_app()
     r = c.post("/demo/run", params={"scenario": "web-post"}).json()
     assert r["steps"][-1]["tool"] == "http_post" and r["steps"][-1]["decision"] == "hold"
+    # the page builds its feed from these, so they are this run's full records, newest first
+    assert [d["tool"] for d in r["decisions"]] == [s["tool"] for s in reversed(r["steps"])]
+    assert {d["session_id"] for d in r["decisions"]} == {r["session"]}
+    assert r["decisions"][0]["approval_id"] and r["decisions"][0]["reasoning"]
     assert c.post("/demo/run", params={"scenario": "nope"}).status_code == 404
     assert c.get("/stats").json()["demo"] is True
     d = c.get("/decisions").json()[0]
