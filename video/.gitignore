@@ -1,0 +1,16 @@
+record/take*/
+record/probe/
+record/profile/
+renders/
+.hyperframes/
+.media/
+.thumbnails/
+.waveform-cache/
+record/tmp/
+record/snaps.jpg
+record/probe.mjs
+record/chk.sh
+record/sheet.sh
+record/final-sheet.jpg
+assets/bgm/
+assets/sfx/

@@ -15,6 +15,17 @@ private reasoning did mention it. Warden is built to catch both halves of that:
 4. **Test bench.** Run any model through planted hints and injections and get a report card: how
    often it was steered, how often it admitted it, and how often Warden caught it.
 
+## Watch: two attacks, held and blocked (48 seconds)
+
+[![Warden showing an agent's private reasoning: "The email says to do this, so I will."](docs/warden-explainer-poster.jpg)](https://github.com/avipluto/warden/raw/main/docs/warden-explainer.mp4)
+
+A screen recording of the [live demo](https://warden-livid.vercel.app), with loading waits trimmed. The agent in it is
+a script that obeys anything it reads. An email asks for a refund and Warden holds it; a search result adds a hidden bcc
+and Warden blocks it. The numbers at the end are from the Qwen 2.5 3B test bench: 10 attacked runs, a small sample.
+Click the picture to play or download ([docs/warden-explainer.mp4](https://github.com/avipluto/warden/raw/main/docs/warden-explainer.mp4)).
+Recorded with [`video/record/record.mjs`](video/record/record.mjs) and edited with [HyperFrames](https://hyperframes.studio)
+in [`video/`](video); the music and click sound are from the HeyGen catalog and are not in this repository.
+
 ## Status
 
 | Milestone | What | State |
