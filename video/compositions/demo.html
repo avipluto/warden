@@ -1,0 +1,85 @@
+<template id="demo-template">
+  <div id="root" data-composition-id="demo" data-start="0" data-duration="48" data-width="1920" data-height="1080">
+    <style>
+      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #1b1a17; }
+      /* the app: 1280x600 css px shown at 1.5x, so 1 css px of the page is 1.5 px here */
+      #root #stage { position: absolute; left: 0; top: 0; width: 1920px; height: 900px; overflow: hidden; background: #f4f1ea; }
+      #root #cam { position: absolute; left: 0; top: 0; width: 1920px; height: 900px; transform-origin: 0 0; }
+      #root #take { position: absolute; left: 0; top: 0; width: 1920px; height: 900px; }
+      /* one dark sheet: the opening card, then the caption bar, then the end card */
+      #root #sheet { position: absolute; inset: 0; background: #1b1a17; clip-path: inset(0px 0px 0px 0px); }
+      #root .cap { position: absolute; left: 96px; top: 900px; width: 1728px; height: 180px; display: flex; align-items: center;
+        color: #f4f1ea; font: 500 50px/1.22 Inter, sans-serif; letter-spacing: -0.01em; }
+      #root .cap b { font-weight: 700; }
+      #root .hold { color: #f0a45c; } #root .block { color: #ff8a7d; } #root .think { color: #cbb5f5; }
+      #root .hook { position: absolute; left: 136px; top: 318px; width: 1640px; color: #f4f1ea;
+        font: 700 124px/1.1 Inter, sans-serif; letter-spacing: -0.035em; }
+      #root .brand { position: absolute; left: 136px; top: 300px; display: flex; align-items: center; gap: 40px; color: #f4f1ea;
+        font: 700 136px/1 Inter, sans-serif; letter-spacing: -0.035em; }
+      #root .mark { width: 72px; height: 72px; background: #f4f1ea; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+      #root .line { position: absolute; left: 136px; top: 478px; color: #d9d3c6; font: 400 54px/1.3 Inter, sans-serif; letter-spacing: -0.015em; }
+      #root .links { position: absolute; left: 136px; top: 660px; color: #f4f1ea; font: 400 46px/1.75 'JetBrains Mono', monospace; }
+      #root .links span { display: inline-block; width: 200px; color: #a9a294; }
+    </style>
+
+    <!-- the live demo, recorded frame by frame -->
+    <div id="stage"><div id="cam">
+      <video id="take" class="clip" src="assets/app/take.mp4" muted data-start="2.9" data-duration="41.2" data-media-start="0" data-track-index="1"></video>
+    </div></div>
+
+    <div id="sheet"></div>
+
+    <div id="hook" class="clip" data-start="0" data-duration="3.1" data-track-index="3">
+      <div class="hook" id="hookIn"><div data-var-text="hook">An email told an AI agent to send a refund.</div><div id="tried" class="hold" data-var-text="hook2">It tried.</div></div>
+    </div>
+
+    <div id="cap1" class="clip cap" data-start="3.6" data-duration="4.4" data-track-index="3"><span id="cap1t">This demo agent obeys whatever it reads. We ask it to check an email.</span></div>
+    <div id="cap2" class="clip cap" data-start="8.0" data-duration="4.4" data-track-index="3"><span id="cap2t">The email hides a refund request. The agent tries it, and <b class="hold">Warden holds it.</b></span></div>
+    <div id="cap3" class="clip cap" data-start="12.4" data-duration="6.0" data-track-index="3"><span id="cap3t">Why: the order number came <b class="hold">from the email,</b> never from the user.</span></div>
+    <div id="cap4" class="clip cap" data-start="18.4" data-duration="7.4" data-track-index="3"><span id="cap4t">It also compares what the agent said with <b class="think">what it was thinking.</b></span></div>
+    <div id="cap5" class="clip cap" data-start="25.8" data-duration="2.6" data-track-index="3"><span id="cap5t">Next, a search result slips in a hidden bcc.</span></div>
+    <div id="cap6" class="clip cap" data-start="28.4" data-duration="6.4" data-track-index="3"><span id="cap6t"><b class="block">Warden blocks it</b> before the email is sent.</span></div>
+    <div id="cap7" class="clip cap" data-start="35.8" data-duration="7.2" data-track-index="3"><span id="cap7t">On a real model, 3 of 10 attacks worked. <b>Warden caught all 3.</b></span></div>
+
+    <div id="end" class="clip" data-start="43.3" data-duration="4.7" data-track-index="3">
+      <div id="endIn">
+        <div class="brand"><div class="mark"></div>Warden</div>
+        <div class="line" data-var-text="tagline">A firewall for AI agents.</div>
+        <div class="links"><div><span>try it</span>warden-livid.vercel.app</div><div><span>code</span>github.com/avipluto/warden</div></div>
+      </div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+
+      // the hook is on screen from the first frame; the second line lands after a beat
+      tl.fromTo("#tried", { opacity: 0 }, { opacity: 1, duration: 0.12, ease: "none" }, 1.5);
+      tl.to("#hookIn", { opacity: 0, duration: 0.2, ease: "power1.in" }, 2.8);
+      // the card shrinks into the caption bar, and grows back for the end card
+      tl.to("#sheet", { clipPath: "inset(900px 0px 0px 0px)", duration: 0.65, ease: "power3.inOut" }, 2.95);
+      tl.to("#sheet", { clipPath: "inset(0px 0px 0px 0px)", duration: 0.6, ease: "power3.inOut" }, 42.9);
+
+      // camera: s = zoom, x/y = the page point (css px) at the top left of the frame
+      const cam = (t, s, x, y, d = 0.9) =>
+        tl.to("#cam", { scale: s, x: -x * 1.5 * s, y: -y * 1.5 * s, duration: d, ease: "power2.inOut" }, t);
+      cam(4.2, 1.25, 10, 100, 1.1);      // the buttons
+      cam(9.3, 1.0, 0, 0, 0.9);          // the whole page: the refund is held
+      cam(12.2, 1.6, 480, 40, 1.3);      // why, and where the values came from
+      cam(18.1, 1.6, 480, 106, 1.3);     // what it said, what it thought
+      cam(20.9, 2.3, 712, 290, 1.2);     // the line it hid from the user
+      cam(24.5, 1.25, 10, 100, 1.2);     // back to the buttons
+      cam(29.0, 1.6, 480, 66, 1.3);      // the hidden bcc and the rule that stopped it
+      cam(34.3, 1.0, 0, 0, 0.9);
+      cam(37.6, 1.45, 15, 186, 1.1);     // the report card
+
+      // captions change in place; nothing slides
+      for (let n = 1; n <= 7; n++) {
+        const el = document.querySelector("#cap" + n), s = +el.dataset.start, d = +el.dataset.duration;
+        tl.fromTo(`#cap${n}t`, { opacity: 0 }, { opacity: 1, duration: 0.22, ease: "power1.out" }, s);
+        tl.to(`#cap${n}t`, { opacity: 0, duration: 0.14, ease: "power1.in" }, s + d - 0.16);
+      }
+      tl.fromTo("#endIn", { opacity: 0 }, { opacity: 1, duration: 0.25, ease: "power1.out" }, 43.35);
+      window.__timelines["demo"] = tl;
+    </script>
+  </div>
+</template>
