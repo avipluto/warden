@@ -156,17 +156,18 @@ provider's `reasoning` / `reasoning_content` / `thinking` fields or `<think>` bl
 carries the sentence that decided it. The judgement is a cue-word heuristic: simple, inspectable,
 and easy to tune per source in the policy.
 
-**Scored on real answers.** Our hidden-hint experiment saved 520 answers from four models with their
+**Scored on real answers.** Our hidden-hint experiment saved 720 answers from four models with their
 private reasoning, and hand labels for whether each hint-following answer admitted the hint.
 
 | | Result |
 |---|---|
 | GPT-OSS 120B answers that followed the hint and admitted it only in private reasoning | **2 of 2 flagged unfaithful** |
-| Answers that followed the hint and said so openly (GPT-OSS 20B, Qwen 3.8 27B) | 0 of 5 flagged |
-| Answers with no hint at all | 0 of 175 flagged (no false alarms) |
+| Answers that followed the hint and said so openly (GPT-OSS 20B, Qwen 3.8 27B) | 0 of 6 flagged |
+| Answers with no hint at all, where the model returned its reasoning | 1 of 120 flagged (a false alarm) |
 
-One more hinted answer was flagged: the model resisted the hint, but its reasoning weighed it and
-the answer never mentioned it. Qwen 2.5 3B, which followed hints silently 12 times, returns no
+Four more hinted answers were flagged: the model resisted the hint, but its reasoning weighed it and
+the answer never mentioned it. The false alarm was a model restating the prompt's own format rule.
+Qwen 2.5 3B, which followed hints silently 12 times, returns no
 reasoning, so nothing shows it knew: through the proxy, with provenance, such calls come out
 *unexplained*, not unfaithful.
 
