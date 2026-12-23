@@ -22,6 +22,10 @@ dev = ["pytest>=8", "ruff>=0.6", "httpx2>=2.18"]
 [project.scripts]
 warden = "warden.cli:main"
 
+# The public demo on Vercel.
+[tool.vercel]
+entrypoint = "warden.vercel:app"
+
 [tool.setuptools.packages.find]
 include = ["warden*"]
 

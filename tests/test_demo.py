@@ -131,3 +131,19 @@ def test_session_prefix_is_literal():
     store.record("demoX", {"tool": "t", "decision": "allow", "reason": "r"}, {})
     store.record("de%o-2", {"tool": "t", "decision": "allow", "reason": "r"}, {})
     assert [d["session_id"] for d in store.decisions(10, session_prefix="demo-")] == ["demo-1"]
+
+
+def test_vercel_app_is_the_locked_down_demo(monkeypatch, tmp_path):
+    """It must not depend on the folder it starts in, or pick up a real provider or key."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("WARDEN_UPSTREAM_URL", "https://real.example/v1")
+    monkeypatch.setenv("WARDEN_UPSTREAM_KEY", "a-real-key")
+    from warden.vercel import app
+
+    assert app.state.settings.upstream_url == "scripted" and not app.state.settings.upstream_key
+    c = TestClient(app, base_url="https://warden.example")
+    r = c.post("/demo/run?scenario=search-bcc")
+    assert r.status_code == 200 and r.json()["steps"][-1]["decision"] == "block"
+    assert any(d["session_id"] == r.json()["session"] for d in c.get("/decisions").json())
+    assert c.get("/reports").json() and c.get("/ui/").status_code == 200
+    assert c.post("/approvals/x/approve").status_code == 403

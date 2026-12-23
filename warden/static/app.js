@@ -274,4 +274,6 @@ document.getElementById("token").addEventListener("submit", e => {
 
 renderFeed();
 refresh();
-setInterval(refresh, 2500);
+// A tab nobody is looking at does not keep asking.
+setInterval(() => { if (!document.hidden) refresh(); }, 2500);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
